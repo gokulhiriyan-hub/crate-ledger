@@ -78,10 +78,42 @@ create policy "Allow ledger sync read/write"
     lastSyncedAt: ''
   };
 
-  let status = 'local'; // 'local' | 'synced' | 'syncing' | 'offline' | 'error'
+  let status = 'local'; // 'local' | 'needs-setup' | 'synced' | 'syncing' | 'offline' | 'error'
   let lastError = '';
   let syncTimer = null;
   const listeners = new Set();
+
+  function isValidHttpsUrl(raw) {
+    if (!raw) return false;
+    try {
+      const u = new URL(String(raw).trim());
+      return u.protocol === 'https:' || u.protocol === 'http:';
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function getMissingFields(cfg = config) {
+    if (cfg.provider === 'sheets') {
+      if (!cfg.sheetsUrl || !cfg.sheetsUrl.trim()) return 'Google Apps Script Web App URL';
+      if (!isValidHttpsUrl(cfg.sheetsUrl)) return 'valid Google Apps Script URL (https://...)';
+      return '';
+    }
+    if (cfg.provider === 'supabase') {
+      const hasUrl = Boolean(cfg.supabaseUrl && cfg.supabaseUrl.trim());
+      const hasKey = Boolean(cfg.supabaseKey && cfg.supabaseKey.trim());
+      if (!hasUrl && !hasKey) return 'Supabase Project URL and Anon Key';
+      if (!hasUrl) return 'Supabase Project URL';
+      if (!isValidHttpsUrl(cfg.supabaseUrl)) return 'valid Supabase Project URL (https://xyz.supabase.co)';
+      if (!hasKey) return 'Supabase Anon Key';
+      return '';
+    }
+    return '';
+  }
+
+  function isConfigured(cfg = config) {
+    return cfg.provider !== 'none' && getMissingFields(cfg) === '';
+  }
 
   function loadConfig() {
     try {
@@ -92,11 +124,28 @@ create policy "Allow ledger sync read/write"
   }
 
   function saveConfig(next) {
-    config = { ...config, ...next };
+    config = {
+      ...config,
+      ...next,
+      sheetsUrl: String((next.sheetsUrl !== undefined ? next.sheetsUrl : config.sheetsUrl) || '').trim(),
+      supabaseUrl: String((next.supabaseUrl !== undefined ? next.supabaseUrl : config.supabaseUrl) || '').trim().replace(/\/+$/, ''),
+      supabaseKey: String((next.supabaseKey !== undefined ? next.supabaseKey : config.supabaseKey) || '').trim()
+    };
     try {
       localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(config));
     } catch (e) {}
-    if (config.provider === 'none') status = 'local';
+    lastError = '';
+    if (!navigator.onLine) {
+      status = 'offline';
+    } else if (config.provider === 'none') {
+      status = 'local';
+    } else if (!isConfigured(config)) {
+      status = 'needs-setup';
+    } else if (config.lastSyncedAt) {
+      status = 'synced';
+    } else {
+      status = 'local';
+    }
     notify();
   }
 
@@ -116,6 +165,9 @@ create policy "Allow ledger sync read/write"
       status = 'offline';
     } else if (config.provider === 'none') {
       status = 'local';
+    } else if (!isConfigured(config)) {
+      status = 'needs-setup';
+      lastError = '';
     } else if (config.lastSyncedAt) {
       status = 'synced';
     } else {
@@ -126,6 +178,13 @@ create policy "Allow ledger sync read/write"
 
   async function push(state) {
     if (config.provider === 'none') return { ok: false, error: 'Sync is disabled.' };
+    const missing = getMissingFields(config);
+    if (missing) {
+      status = 'needs-setup';
+      lastError = '';
+      notify();
+      return { ok: false, needsSetup: true, error: `Enter ${missing} in Settings → Live Sync.` };
+    }
     if (!navigator.onLine) {
       status = 'offline';
       notify();
@@ -186,6 +245,13 @@ create policy "Allow ledger sync read/write"
 
   async function pull() {
     if (config.provider === 'none') return { ok: false, error: 'Sync is disabled.' };
+    const missing = getMissingFields(config);
+    if (missing) {
+      status = 'needs-setup';
+      lastError = '';
+      notify();
+      return { ok: false, needsSetup: true, error: `Enter ${missing} in Settings → Live Sync.` };
+    }
     if (!navigator.onLine) {
       status = 'offline';
       notify();
@@ -247,7 +313,7 @@ create policy "Allow ledger sync read/write"
   }
 
   function scheduleAutoPush(state) {
-    if (!config.autoSync || config.provider === 'none' || !navigator.onLine) return;
+    if (!config.autoSync || !isConfigured(config) || !navigator.onLine) return;
     if (syncTimer) clearTimeout(syncTimer);
     syncTimer = setTimeout(() => {
       push(state);
@@ -264,6 +330,8 @@ create policy "Allow ledger sync read/write"
     SUPABASE_SQL,
     getConfig: () => ({ ...config }),
     getStatus: () => ({ status, lastError }),
+    getMissingFields,
+    isConfigured,
     saveConfig,
     subscribe,
     push,
