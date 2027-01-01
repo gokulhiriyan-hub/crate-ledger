@@ -1,0 +1,2024 @@
+/* Crate Ledger — Main UI Controller */
+(function () {
+  const Auth = window.CrateAuth;
+  const Store = window.CrateStore;
+  const Sync = window.CrateSync;
+
+  const ui = {
+    activeTab: 'dashboard',
+    salesFilter: 'all', // all | pending | paid | item:<name>
+    salesSearch: '',
+    purchasesFilter: 'all', // all | incomplete | reconciled | item:<name>
+    purchasesSearch: '',
+    deferredInstallPrompt: null,
+    activeModal: null,
+    importMode: null
+  };
+
+  /* Small utilities */
+  function esc(str) {
+    return String(str === null || str === undefined ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function downloadFile(filename, content, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function showToast(message, opts = {}) {
+    const region = document.getElementById('toast-region');
+    const el = document.createElement('div');
+    el.className = `toast ${opts.type || ''}`;
+    el.innerHTML = `<span>${esc(message)}</span>`;
+    if (opts.actionLabel && typeof opts.onAction === 'function') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = opts.actionLabel;
+      btn.addEventListener('click', () => {
+        opts.onAction();
+        el.remove();
+      });
+      el.appendChild(btn);
+    }
+    region.appendChild(el);
+    setTimeout(() => {
+      if (el.parentNode) el.remove();
+    }, opts.duration || 3600);
+  }
+
+  /* Modal Bottom Sheet */
+  function openModal(title, htmlContent, onBind) {
+    const backdrop = document.getElementById('modal-backdrop');
+    const titleEl = document.getElementById('modal-title');
+    const bodyEl = document.getElementById('modal-body');
+    titleEl.textContent = title;
+    bodyEl.innerHTML = htmlContent;
+    backdrop.hidden = false;
+    document.body.style.overflow = 'hidden';
+    if (typeof onBind === 'function') onBind(bodyEl);
+  }
+
+  function closeModal() {
+    const backdrop = document.getElementById('modal-backdrop');
+    backdrop.hidden = true;
+    document.body.style.overflow = '';
+    ui.activeModal = null;
+  }
+
+  /* Header Sync Status */
+  function renderHeaderStatus() {
+    const { status, lastError } = Sync.getStatus();
+    const { config } = Sync.getConfig ? { config: Sync.getConfig() } : { config: {} };
+    const dot = document.getElementById('network-dot');
+    const text = document.getElementById('sync-status-text');
+    const syncBtn = document.getElementById('btn-quick-sync');
+    dot.className = 'status-dot';
+    if (syncBtn) syncBtn.hidden = !config || config.provider === 'none';
+
+    if (status === 'offline') {
+      dot.classList.add('offline');
+      text.textContent = 'Offline · Saved locally';
+    } else if (status === 'syncing') {
+      dot.classList.add('syncing');
+      text.textContent = 'Syncing updates…';
+    } else if (status === 'error') {
+      dot.classList.add('error');
+      text.textContent = `Sync error: ${lastError ? lastError.slice(0, 26) : 'Tap settings'}`;
+    } else if (status === 'synced' && config.provider !== 'none') {
+      const label = config.provider === 'sheets' ? 'Sheets' : 'Supabase';
+      text.textContent = `Synced · ${label}`;
+    } else {
+      text.textContent = 'Local · Offline-ready';
+    }
+  }
+
+  /* Tab Switching & Badges */
+  function updateNavBadges() {
+    const m = Store.computeDashboardMetrics();
+    const bSales = document.getElementById('badge-sales');
+    const bPurchases = document.getElementById('badge-purchases');
+    if (m.pendingCount > 0) {
+      bSales.hidden = false;
+      bSales.textContent = m.pendingCount > 99 ? '99+' : String(m.pendingCount);
+    } else {
+      bSales.hidden = true;
+    }
+    if (m.incompletePurchases > 0) {
+      bPurchases.hidden = false;
+      bPurchases.textContent = m.incompletePurchases > 99 ? '99+' : String(m.incompletePurchases);
+    } else {
+      bPurchases.hidden = true;
+    }
+  }
+
+  function updateFab() {
+    const fab = document.getElementById('fab-add');
+    const label = document.getElementById('fab-label');
+    fab.classList.remove('hidden');
+    if (ui.activeTab === 'sales' || ui.activeTab === 'dashboard') {
+      label.textContent = 'Add Sale';
+    } else if (ui.activeTab === 'purchases') {
+      label.textContent = 'Add Purchase';
+    } else if (ui.activeTab === 'rates') {
+      label.textContent = 'Add Item';
+    }
+  }
+
+  function switchTab(tabName) {
+    const valid = ['dashboard', 'sales', 'purchases', 'rates'];
+    if (!valid.includes(tabName)) tabName = 'dashboard';
+    ui.activeTab = tabName;
+
+    document.querySelectorAll('.tab-view').forEach((sec) => {
+      sec.classList.toggle('active', sec.id === `view-${tabName}`);
+    });
+    document.querySelectorAll('.nav-item').forEach((btn) => {
+      const isActive = btn.dataset.tab === tabName;
+      btn.classList.toggle('active', isActive);
+      if (isActive) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+
+    if (location.hash.replace(/^#/, '').split('?')[0] !== tabName) {
+      history.replaceState(null, '', `#${tabName}`);
+    }
+    updateFab();
+    renderCurrentTab();
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+
+  /* ========================================================================
+     1. DASHBOARD TAB
+     ======================================================================== */
+  function renderStockBarChart(items) {
+    const maxVal = Math.max(1, ...items.flatMap((it) => [it.purchasedKg, it.soldKg]));
+    // Round max up cleanly for nice grid ticks
+    const step = maxVal <= 5 ? 1 : maxVal <= 15 ? 5 : maxVal <= 40 ? 10 : 20;
+    const chartMax = Math.ceil(maxVal / step) * step;
+
+    const width = 440;
+    const height = 200;
+    const padL = 36;
+    const padR = 14;
+    const padT = 22;
+    const padB = 34;
+    const innerW = width - padL - padR;
+    const innerH = height - padT - padB;
+    const groupW = innerW / Math.max(1, items.length);
+    const barW = Math.min(34, groupW * 0.28);
+    const gap = 6;
+
+    const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => Store.round2(chartMax * t));
+    const gridLines = ticks
+      .map((val) => {
+        const y = padT + innerH - (val / chartMax) * innerH;
+        return `
+          <line x1="${padL}" y1="${y}" x2="${width - padR}" y2="${y}" stroke="#E6DFD2" stroke-width="1" ${val === 0 ? '' : 'stroke-dasharray="3 3"'} />
+          <text x="${padL - 7}" y="${y + 4}" text-anchor="end" font-size="10.5" fill="#76837D" font-weight="600">${val}</text>
+        `;
+      })
+      .join('');
+
+    const bars = items
+      .map((it, i) => {
+        const cx = padL + groupW * i + groupW / 2;
+        const pH = (it.purchasedKg / chartMax) * innerH;
+        const sH = (it.soldKg / chartMax) * innerH;
+        const pY = padT + innerH - pH;
+        const sY = padT + innerH - sH;
+        return `
+          <g>
+            <rect x="${cx - barW - gap / 2}" y="${pY}" width="${barW}" height="${Math.max(pH, 0)}" rx="5" fill="#164E3D" />
+            <text x="${cx - barW / 2 - gap / 2}" y="${pY - 5}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#164E3D">${it.purchasedKg}</text>
+            <rect x="${cx + gap / 2}" y="${sY}" width="${barW}" height="${Math.max(sH, 0)}" rx="5" fill="#E5A024" />
+            <text x="${cx + barW / 2 + gap / 2}" y="${sY - 5}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#9A5B00">${it.soldKg}</text>
+            <text x="${cx}" y="${height - 10}" text-anchor="middle" font-size="12" font-weight="700" fill="#18221E">${esc(it.item)}</text>
+          </g>
+        `;
+      })
+      .join('');
+
+    return `
+      <svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Purchased versus Sold KG bar chart">
+        ${gridLines}
+        ${bars}
+      </svg>
+    `;
+  }
+
+  function renderDashboard() {
+    const el = document.getElementById('view-dashboard');
+    const state = Store.getState();
+    const m = Store.computeDashboardMetrics();
+    const [pA, pB] = state.partners;
+
+    const totalForBar = Math.max(m.totalPurchaseCost, m.recordedPartnerTotal, 1);
+    const pctA = Math.max(0, (m.partnerATotal / totalForBar) * 100);
+    const pctB = Math.max(0, (m.partnerBTotal / totalForBar) * 100);
+    const pctGap = Math.max(0, 100 - pctA - pctB);
+    const shareOfRecordedA = m.recordedPartnerTotal > 0 ? Math.round((m.partnerATotal / m.recordedPartnerTotal) * 100) : 0;
+    const shareOfRecordedB = m.recordedPartnerTotal > 0 ? Math.round((m.partnerBTotal / m.recordedPartnerTotal) * 100) : 0;
+    const hasPartnerVariance = Math.abs(m.partnerVariance) > 0.01;
+
+    const alertsHtml = [];
+    if (m.incompletePurchases > 0) {
+      alertsHtml.push(`
+        <div class="alert-banner danger">
+          <div class="alert-banner-left">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4M12 17h.01"/></svg>
+            <span>${m.incompletePurchases} purchase ${m.incompletePurchases === 1 ? 'entry needs' : 'entries need'} transport or split details</span>
+          </div>
+          <button type="button" data-action="go-incomplete-purchases">Review</button>
+        </div>
+      `);
+    }
+    if (m.pendingCount > 0) {
+      alertsHtml.push(`
+        <div class="alert-banner">
+          <div class="alert-banner-left">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+            <span>${m.pendingCount} pending ${m.pendingCount === 1 ? 'sale' : 'sales'} totaling ${Store.formatINR(m.pendingReceivables)}</span>
+          </div>
+          <button type="button" data-action="go-pending-sales">Collect</button>
+        </div>
+      `);
+    }
+
+    el.innerHTML = `
+      ${alertsHtml.join('')}
+
+      <div class="kpi-grid">
+        <div class="kpi-card primary" data-action="go-sales">
+          <div class="kpi-label">Total Sales <span>${state.sales.length} orders</span></div>
+          <div class="kpi-value">${Store.formatINR(m.totalSales)}</div>
+          <div class="kpi-meta">Collected: ${Store.formatINR(m.collectedSales)} (${m.paidCount})</div>
+        </div>
+
+        <div class="kpi-card ${m.pendingReceivables > 0 ? 'warn' : ''}" data-action="go-pending-sales">
+          <div class="kpi-label">Pending Due <span>${m.pendingCount}</span></div>
+          <div class="kpi-value">${Store.formatINR(m.pendingReceivables)}</div>
+          <div class="kpi-meta">Tap to mark paid</div>
+        </div>
+
+        <div class="kpi-card" data-action="go-purchases">
+          <div class="kpi-label">Purchase Cost <span>${state.purchases.length}</span></div>
+          <div class="kpi-value">${Store.formatINR(m.totalPurchaseCost)}</div>
+          <div class="kpi-meta">Incl. ${Store.formatINR(m.totalTransport)} transport</div>
+        </div>
+
+        <div class="kpi-card ${m.netCashflow < 0 ? 'neg' : ''}">
+          <div class="kpi-label">Net Cashflow</div>
+          <div class="kpi-value">${Store.formatINR(m.netCashflow)}</div>
+          <div class="kpi-meta">Sales − Purchases</div>
+        </div>
+      </div>
+
+      <div class="quick-actions">
+        <button type="button" class="quick-btn" data-action="quick-add-sale">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="#164E3D" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          <span>New Sale</span>
+        </button>
+        <button type="button" class="quick-btn" data-action="quick-add-purchase">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="#C27803" stroke-width="2.2" stroke-linecap="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+          <span>New Purchase</span>
+        </button>
+        <button type="button" class="quick-btn whatsapp" data-action="open-whatsapp">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+          <span>WhatsApp</span>
+        </button>
+      </div>
+
+      <!-- Partner Share Reconciliation -->
+      <div class="card">
+        <div class="card-header" style="margin-bottom: 4px;">
+          <div>
+            <h2 class="card-title">Partner Share Reconciliation</h2>
+            <p class="card-subtitle">${esc(pA)} &amp; ${esc(pB)} recorded shares vs. landed purchases</p>
+          </div>
+          <span class="badge ${hasPartnerVariance ? 'incomplete' : 'paid'}">
+            ${hasPartnerVariance ? 'Variance' : 'Balanced'}
+          </span>
+        </div>
+
+        <div class="partner-bar-wrap" aria-label="Partner contribution share bar">
+          <div class="partner-bar-seg a" style="width:${pctA}%" title="${esc(pA)}: ${Store.formatINR(m.partnerATotal)}"></div>
+          <div class="partner-bar-seg b" style="width:${pctB}%" title="${esc(pB)}: ${Store.formatINR(m.partnerBTotal)}"></div>
+          ${pctGap > 0.2 ? `<div class="partner-bar-seg gap" style="width:${pctGap}%" title="Unassigned: ${Store.formatINR(m.partnerVariance)}"></div>` : ''}
+        </div>
+
+        <div class="partner-grid">
+          <div class="partner-tile">
+            <div class="partner-tile-top"><span class="dot partner-a"></span> ${esc(pA)}</div>
+            <div class="partner-amt num">${Store.formatINR(m.partnerATotal)}</div>
+            <div class="partner-share">${shareOfRecordedA}% of recorded splits</div>
+          </div>
+          <div class="partner-tile">
+            <div class="partner-tile-top"><span class="dot partner-b"></span> ${esc(pB)}</div>
+            <div class="partner-amt num">${Store.formatINR(m.partnerBTotal)}</div>
+            <div class="partner-share">${shareOfRecordedB}% of recorded splits</div>
+          </div>
+        </div>
+
+        <div class="reconcile-summary ${hasPartnerVariance ? 'has-variance' : ''}">
+          <div class="reconcile-row">
+            <span>Landed Purchase Total</span>
+            <strong>${Store.formatINR(m.totalPurchaseCost)}</strong>
+          </div>
+          <div class="reconcile-row">
+            <span>Recorded Partner Splits</span>
+            <strong>${Store.formatINR(m.recordedPartnerTotal)}</strong>
+          </div>
+          <div class="reconcile-row" style="border-top: 1px dashed currentColor; padding-top: 5px; margin-top: 2px;">
+            <span><strong>Variance (Unassigned)</strong></span>
+            <strong>${Store.formatINR(m.partnerVariance)}</strong>
+          </div>
+        </div>
+
+        ${hasPartnerVariance ? `
+          <button type="button" class="btn btn-danger-outline btn-sm btn-block" style="margin-top: 10px;" data-action="go-incomplete-purchases">
+            Review Unsplit Purchases (${m.incompletePurchases})
+          </button>
+        ` : ''}
+      </div>
+
+      <!-- Item-wise Stock Summary -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Item-wise Stock Summary</h2>
+            <p class="card-subtitle">Balance KG = Purchased − Sold</p>
+          </div>
+        </div>
+
+        <div class="stock-list">
+          ${m.items.map((it) => `
+            <div class="stock-card">
+              <div class="stock-top">
+                <span class="item-chip-title">
+                  <span class="item-dot" style="background:${it.color}"></span>
+                  ${esc(it.item)}
+                </span>
+                <span class="badge ${it.balanceKg < 0 ? 'incomplete' : it.balanceKg === 0 ? 'neutral' : 'paid'}">
+                  ${it.balanceKg < 0 ? 'Oversold' : it.balanceKg === 0 ? 'No Stock' : `${Store.formatKG(it.balanceKg)} left`}
+                </span>
+              </div>
+              <div class="stock-metrics">
+                <div class="stock-metric">
+                  <div class="stock-metric-label">Purchased</div>
+                  <div class="stock-metric-val num">${it.purchasedKg} kg</div>
+                </div>
+                <div class="stock-metric">
+                  <div class="stock-metric-label">Sold</div>
+                  <div class="stock-metric-val num">${it.soldKg} kg</div>
+                </div>
+                <div class="stock-metric">
+                  <div class="stock-metric-label">Balance</div>
+                  <div class="stock-metric-val num ${it.balanceKg < 0 ? 'low' : it.balanceKg > 0 ? 'good' : ''}">${it.balanceKg} kg</div>
+                </div>
+                <div class="stock-metric">
+                  <div class="stock-metric-label">Revenue</div>
+                  <div class="stock-metric-val num">${Store.formatINR(it.salesRevenue)}</div>
+                </div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+
+      <!-- Purchased vs Sold Bar Chart -->
+      <div class="card">
+        <div class="card-header" style="margin-bottom: 6px;">
+          <div>
+            <h2 class="card-title">Purchased vs. Sold (KG)</h2>
+            <p class="card-subtitle">Live comparison across stock items</p>
+          </div>
+        </div>
+        <div class="chart-legend">
+          <span class="chart-legend-item"><span class="chart-swatch" style="background:#164E3D"></span> Purchased KG</span>
+          <span class="chart-legend-item"><span class="chart-swatch" style="background:#E5A024"></span> Sold KG</span>
+        </div>
+        <div class="chart-container">
+          ${renderStockBarChart(m.items)}
+        </div>
+      </div>
+    `;
+
+    el.querySelectorAll('[data-action]').forEach((node) => {
+      node.addEventListener('click', () => {
+        const act = node.dataset.action;
+        if (act === 'go-sales') { ui.salesFilter = 'all'; switchTab('sales'); }
+        if (act === 'go-pending-sales') { ui.salesFilter = 'pending'; switchTab('sales'); }
+        if (act === 'go-purchases') { ui.purchasesFilter = 'all'; switchTab('purchases'); }
+        if (act === 'go-incomplete-purchases') { ui.purchasesFilter = 'incomplete'; switchTab('purchases'); }
+        if (act === 'quick-add-sale') openSaleModal();
+        if (act === 'quick-add-purchase') openPurchaseModal();
+        if (act === 'open-whatsapp') openWhatsAppModal();
+      });
+    });
+  }
+
+  /* ========================================================================
+     2. SALES TAB
+     ======================================================================== */
+  function renderSales() {
+    const el = document.getElementById('view-sales');
+    const state = Store.getState();
+    const m = Store.computeDashboardMetrics();
+    const items = state.rates.map((r) => r.item);
+
+    const search = ui.salesSearch.trim().toLowerCase();
+    const filtered = state.sales
+      .map((s) => ({ raw: s, d: Store.computeSaleDerived(s) }))
+      .filter(({ raw, d }) => {
+        if (ui.salesFilter === 'pending' && d.status !== 'Pending') return false;
+        if (ui.salesFilter === 'paid' && d.status !== 'Paid') return false;
+        if (ui.salesFilter.startsWith('item:')) {
+          const targetItem = ui.salesFilter.slice(5).toLowerCase();
+          if (raw.item.toLowerCase() !== targetItem) return false;
+        }
+        if (search) {
+          const hay = `${raw.customer} ${raw.item} ${raw.paymentMode} ${d.status} ${raw.date}`.toLowerCase();
+          if (!hay.includes(search)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const cmp = (b.raw.date || '').localeCompare(a.raw.date || '');
+        if (cmp !== 0) return cmp;
+        return (b.raw.id || '').localeCompare(a.raw.id || '');
+      });
+
+    const filteredTotal = filtered.reduce((sum, x) => sum + x.d.amount, 0);
+
+    el.innerHTML = `
+      <div class="summary-strip">
+        <div class="strip-tile">
+          <div class="strip-label">Total Sales</div>
+          <div class="strip-val num">${Store.formatINR(m.totalSales)}</div>
+        </div>
+        <div class="strip-tile">
+          <div class="strip-label">Collected</div>
+          <div class="strip-val good num">${Store.formatINR(m.collectedSales)}</div>
+        </div>
+        <div class="strip-tile">
+          <div class="strip-label">Pending (${m.pendingCount})</div>
+          <div class="strip-val warn num">${Store.formatINR(m.pendingReceivables)}</div>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <div class="search-box">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input type="search" class="search-input" id="sales-search-input" placeholder="Search customer, item, mode…" value="${esc(ui.salesSearch)}" />
+          ${ui.salesSearch ? `<button type="button" class="search-clear" id="sales-search-clear" aria-label="Clear search">✕</button>` : ''}
+        </div>
+        <button type="button" class="toolbar-btn" id="btn-sales-whatsapp" title="WhatsApp Daily Summary">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+          <span>Summary</span>
+        </button>
+      </div>
+
+      <div class="chip-row" role="tablist" aria-label="Filter sales">
+        <button type="button" class="filter-chip ${ui.salesFilter === 'all' ? 'active' : ''}" data-filter="all">All (${state.sales.length})</button>
+        <button type="button" class="filter-chip ${ui.salesFilter === 'pending' ? 'active' : ''}" data-filter="pending">Pending (${m.pendingCount})</button>
+        <button type="button" class="filter-chip ${ui.salesFilter === 'paid' ? 'active' : ''}" data-filter="paid">Paid (${m.paidCount})</button>
+        ${items.map((name) => `
+          <button type="button" class="filter-chip ${ui.salesFilter === `item:${name}` ? 'active' : ''}" data-filter="item:${esc(name)}">
+            <span class="item-dot" style="background:${Store.getItemColor(name)};width:8px;height:8px;"></span>${esc(name)}
+          </button>
+        `).join('')}
+      </div>
+
+      ${search || ui.salesFilter !== 'all' ? `
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--ink-secondary);margin:0 2px 8px;">
+          <span>Showing <strong>${filtered.length}</strong> ${filtered.length === 1 ? 'order' : 'orders'}</span>
+          <span>Subtotal: <strong class="num">${Store.formatINR(filteredTotal)}</strong></span>
+        </div>
+      ` : ''}
+
+      <div class="entry-list">
+        ${filtered.length === 0 ? `
+          <div class="empty-state">
+            <h4>No matching sales</h4>
+            <p>Try clearing your filter or record a new customer sale.</p>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-empty-add-sale">+ Add Sale</button>
+          </div>
+        ` : filtered.map(({ raw, d }) => `
+          <article class="entry-card ${d.status === 'Paid' ? 'paid-border' : 'pending-border'}" data-sale-id="${esc(raw.id)}">
+            <div class="entry-top">
+              <div class="entry-title-group">
+                <h3 class="entry-title">
+                  <span>${esc(raw.customer)}</span>
+                  <span class="badge ${d.status === 'Paid' ? 'paid' : 'pending'}">${d.status}</span>
+                </h3>
+                <p class="entry-sub">
+                  <span class="item-dot" style="background:${Store.getItemColor(raw.item)};width:9px;height:9px;"></span>
+                  <strong>${esc(raw.item)}</strong>
+                  <span>·</span>
+                  <span>${Store.formatPackLabel(d.packSize)}${d.packs > 1 ? ` × ${d.packs}` : ''}</span>
+                  ${d.packs > 1 ? `<span class="badge neutral">${Store.formatKG(d.qtyKg)}</span>` : ''}
+                  ${Math.abs(d.rateVariance) > 0.01 ? `<span class="badge override">${d.rateVariance > 0 ? '+' : ''}${Store.formatINR(d.rateVariance)} vs card</span>` : ''}
+                </p>
+              </div>
+              <div class="entry-right">
+                <div class="entry-amount num">${Store.formatINR(d.amount)}</div>
+                <div style="font-size:11.5px;color:var(--ink-muted);">${Store.formatDateShort(raw.date)}</div>
+              </div>
+            </div>
+
+            <div class="entry-meta-row">
+              <span>
+                ${d.status === 'Paid'
+                  ? `Paid ${Store.formatDateShort(raw.paymentDate)}${raw.paymentMode ? ` · <strong>${esc(raw.paymentMode)}</strong>` : ''}`
+                  : `Awaiting payment`}
+              </span>
+              <div class="entry-actions">
+                ${d.status === 'Pending'
+                  ? `<button type="button" class="btn btn-success btn-sm" data-mark-paid="${esc(raw.id)}">✓ Mark Paid</button>`
+                  : ''}
+                <button type="button" class="btn btn-ghost btn-sm" data-edit-sale="${esc(raw.id)}">Edit</button>
+              </div>
+            </div>
+          </article>
+        `).join('')}
+      </div>
+    `;
+
+    const sInput = document.getElementById('sales-search-input');
+    sInput.addEventListener('input', (e) => {
+      ui.salesSearch = e.target.value;
+      const pos = e.target.selectionStart;
+      renderSales();
+      const ref = document.getElementById('sales-search-input');
+      if (ref) { ref.focus(); ref.setSelectionRange(pos, pos); }
+    });
+    const sClear = document.getElementById('sales-search-clear');
+    if (sClear) sClear.addEventListener('click', () => { ui.salesSearch = ''; renderSales(); });
+
+    document.getElementById('btn-sales-whatsapp').addEventListener('click', openWhatsAppModal);
+    const emptyAdd = document.getElementById('btn-empty-add-sale');
+    if (emptyAdd) emptyAdd.addEventListener('click', () => openSaleModal());
+
+    el.querySelectorAll('[data-filter]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        ui.salesFilter = chip.dataset.filter;
+        renderSales();
+      });
+    });
+
+    el.querySelectorAll('[data-mark-paid]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.markPaid;
+        const sale = Store.markSalePaid(id, 'Gpay', Store.todayISO());
+        if (sale) {
+          showToast(`Marked ${sale.customer} Paid via Gpay`, {
+            type: 'success',
+            actionLabel: 'Undo',
+            onAction: () => { Store.undoLastAction(); }
+          });
+        }
+      });
+    });
+
+    el.querySelectorAll('[data-edit-sale]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const found = state.sales.find((s) => s.id === btn.dataset.editSale);
+        if (found) openSaleModal(found);
+      });
+    });
+  }
+
+  function openSaleModal(existing = null) {
+    const state = Store.getState();
+    const items = state.rates.map((r) => r.item);
+    const customers = Store.getUniqueCustomers();
+    const isEdit = Boolean(existing);
+
+    const draft = existing
+      ? { ...existing }
+      : {
+          id: '',
+          date: Store.todayISO(),
+          customer: '',
+          item: items[0] || 'Varikee',
+          packSize: 0.25,
+          packs: 1,
+          qtyKg: 0.25,
+          rate: Store.getSuggestedRate(items[0] || 'Varikee', 0.25) || 0,
+          paymentDate: '',
+          paymentMode: ''
+        };
+
+    const isStandardPack = [0.25, 0.5, 1].some((v) => Math.abs(draft.packSize - v) < 0.001);
+    let customPackMode = !isStandardPack;
+    let rateOverridden = isEdit && Math.abs(draft.rate - (Store.getSuggestedRate(draft.item, draft.packSize) || 0)) > 0.01;
+
+    const html = `
+      <form id="sale-form">
+        <div class="form-grid" style="margin-bottom:12px;">
+          <div class="form-group">
+            <label class="form-label" for="sf-date">Sale Date</label>
+            <input type="date" id="sf-date" class="form-control" required value="${esc(draft.date)}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="sf-customer">Customer Name</label>
+            <input type="text" id="sf-customer" class="form-control" list="customer-list" required placeholder="e.g. Ganesh" value="${esc(draft.customer)}" />
+            <datalist id="customer-list">
+              ${customers.map((c) => `<option value="${esc(c)}"></option>`).join('')}
+            </datalist>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Sold Item</label>
+          <div class="seg-group" id="sf-item-group">
+            ${items.map((name) => `
+              <button type="button" class="seg-btn ${draft.item.toLowerCase() === name.toLowerCase() ? 'active' : ''}" data-item="${esc(name)}">${esc(name)}</button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Pack Size</label>
+          <div class="seg-group" id="sf-pack-group">
+            <button type="button" class="seg-btn ${!customPackMode && Math.abs(draft.packSize - 0.25) < 0.001 ? 'active' : ''}" data-pack="0.25">1/4 KG</button>
+            <button type="button" class="seg-btn ${!customPackMode && Math.abs(draft.packSize - 0.5) < 0.001 ? 'active' : ''}" data-pack="0.5">1/2 KG</button>
+            <button type="button" class="seg-btn ${!customPackMode && Math.abs(draft.packSize - 1) < 0.001 ? 'active' : ''}" data-pack="1">1 KG</button>
+            <button type="button" class="seg-btn ${customPackMode ? 'active' : ''}" data-pack="custom">Custom</button>
+          </div>
+        </div>
+
+        <div class="form-grid" style="margin-bottom:12px;">
+          <div class="form-group" id="sf-custom-qty-wrap" ${customPackMode ? '' : 'hidden'}>
+            <label class="form-label" for="sf-pack-custom">Custom KG / pack</label>
+            <input type="number" step="0.05" min="0.05" id="sf-pack-custom" class="form-control num" value="${esc(draft.packSize)}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="sf-packs">No. of Packs</label>
+            <input type="number" step="1" min="1" id="sf-packs" class="form-control num" value="${esc(draft.packs || 1)}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="sf-rate">
+              <span>Rate / Pack (₹)</span>
+              <span id="sf-rate-hint" style="font-size:11px;color:var(--primary);"></span>
+            </label>
+            <input type="number" step="1" min="0" id="sf-rate" class="form-control num" required value="${esc(draft.rate)}" />
+          </div>
+        </div>
+
+        <div class="computed-box">
+          <div class="computed-row"><span>Total Quantity</span><strong id="sf-total-qty">${Store.formatKG(draft.packSize * (draft.packs || 1))}</strong></div>
+          <div class="computed-row"><span>Status Preview</span><strong id="sf-status-preview">${draft.paymentDate ? 'Paid' : 'Pending'}</strong></div>
+          <div class="computed-row computed-total"><span>Total Amount</span><strong id="sf-total-amt">${Store.formatINR((draft.rate || 0) * (draft.packs || 1))}</strong></div>
+        </div>
+
+        <div class="form-grid" style="margin-bottom:8px;">
+          <div class="form-group">
+            <label class="form-label" for="sf-pay-date">
+              <span>Payment Date</span>
+              <span style="font-weight:500;color:var(--ink-muted);">blank = Pending</span>
+            </label>
+            <input type="date" id="sf-pay-date" class="form-control" value="${esc(draft.paymentDate || '')}" />
+            <div class="helper-chip-row">
+              <button type="button" class="helper-chip" id="sf-paid-today">Paid Today</button>
+              <button type="button" class="helper-chip" id="sf-clear-paid">Keep Pending</button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Payment Mode</label>
+            <div class="seg-group" id="sf-mode-group">
+              ${['Gpay', 'Cash', 'UPI'].map((mode) => `
+                <button type="button" class="seg-btn ${draft.paymentMode === mode ? 'active' : ''}" data-mode="${mode}" style="min-width:52px;padding:0 6px;">${mode}</button>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="form-actions">
+          ${isEdit ? `<button type="button" class="btn btn-danger-outline" id="sf-delete">Delete</button>` : ''}
+          <button type="submit" class="btn btn-primary">${isEdit ? 'Save Sale' : 'Add Sale'}</button>
+        </div>
+      </form>
+    `;
+
+    openModal(isEdit ? 'Edit Sale' : 'New Sale', html, (body) => {
+      let selectedItem = draft.item;
+      let selectedPack = draft.packSize;
+      let selectedMode = draft.paymentMode || '';
+
+      const rateInput = body.querySelector('#sf-rate');
+      const rateHint = body.querySelector('#sf-rate-hint');
+      const packsInput = body.querySelector('#sf-packs');
+      const customWrap = body.querySelector('#sf-custom-qty-wrap');
+      const customInput = body.querySelector('#sf-pack-custom');
+      const payDateInput = body.querySelector('#sf-pay-date');
+
+      function refreshSummary() {
+        const packs = Math.max(1, Number(packsInput.value) || 1);
+        const packSize = customPackMode ? Math.max(0.05, Number(customInput.value) || 0.25) : selectedPack;
+        const rate = Number(rateInput.value) || 0;
+        const card = Store.getSuggestedRate(selectedItem, packSize);
+
+        body.querySelector('#sf-total-qty').textContent = Store.formatKG(packSize * packs);
+        body.querySelector('#sf-total-amt').textContent = Store.formatINR(rate * packs);
+        body.querySelector('#sf-status-preview').textContent = payDateInput.value ? 'Paid' : 'Pending';
+        body.querySelector('#sf-status-preview').style.color = payDateInput.value ? 'var(--success)' : '#9A5B00';
+
+        if (card !== null) {
+          if (Math.abs(rate - card) > 0.01) {
+            rateHint.innerHTML = `<button type="button" id="sf-reset-card" style="border:none;background:none;padding:0;color:var(--primary);font-weight:700;text-decoration:underline;font-size:11px;">Reset ₹${card}</button>`;
+            const rb = body.querySelector('#sf-reset-card');
+            if (rb) rb.addEventListener('click', () => {
+              rateInput.value = card;
+              rateOverridden = false;
+              refreshSummary();
+            });
+          } else {
+            rateHint.textContent = `Card: ₹${card}`;
+          }
+        } else {
+          rateHint.textContent = '';
+        }
+      }
+
+      function applySuggestedRate() {
+        if (rateOverridden) return;
+        const packSize = customPackMode ? Math.max(0.05, Number(customInput.value) || 0.25) : selectedPack;
+        const suggested = Store.getSuggestedRate(selectedItem, packSize);
+        if (suggested !== null) rateInput.value = suggested;
+      }
+
+      body.querySelectorAll('#sf-item-group .seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectedItem = btn.dataset.item;
+          body.querySelectorAll('#sf-item-group .seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+          rateOverridden = false;
+          applySuggestedRate();
+          refreshSummary();
+        });
+      });
+
+      body.querySelectorAll('#sf-pack-group .seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          body.querySelectorAll('#sf-pack-group .seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+          if (btn.dataset.pack === 'custom') {
+            customPackMode = true;
+            customWrap.hidden = false;
+          } else {
+            customPackMode = false;
+            customWrap.hidden = true;
+            selectedPack = Number(btn.dataset.pack);
+          }
+          rateOverridden = false;
+          applySuggestedRate();
+          refreshSummary();
+        });
+      });
+
+      customInput.addEventListener('input', () => {
+        rateOverridden = false;
+        applySuggestedRate();
+        refreshSummary();
+      });
+      packsInput.addEventListener('input', refreshSummary);
+      rateInput.addEventListener('input', () => {
+        rateOverridden = true;
+        refreshSummary();
+      });
+      payDateInput.addEventListener('input', () => {
+        if (payDateInput.value && !selectedMode) {
+          selectedMode = 'Gpay';
+          body.querySelectorAll('#sf-mode-group .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === selectedMode));
+        }
+        refreshSummary();
+      });
+
+      body.querySelector('#sf-paid-today').addEventListener('click', () => {
+        payDateInput.value = Store.todayISO();
+        if (!selectedMode) {
+          selectedMode = 'Gpay';
+          body.querySelectorAll('#sf-mode-group .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === selectedMode));
+        }
+        refreshSummary();
+      });
+
+      body.querySelector('#sf-clear-paid').addEventListener('click', () => {
+        payDateInput.value = '';
+        selectedMode = '';
+        body.querySelectorAll('#sf-mode-group .seg-btn').forEach((b) => b.classList.remove('active'));
+        refreshSummary();
+      });
+
+      body.querySelectorAll('#sf-mode-group .seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const clicked = btn.dataset.mode;
+          selectedMode = selectedMode === clicked ? '' : clicked;
+          body.querySelectorAll('#sf-mode-group .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.mode === selectedMode));
+        });
+      });
+
+      const delBtn = body.querySelector('#sf-delete');
+      if (delBtn) {
+        delBtn.addEventListener('click', () => {
+          Store.deleteSale(existing.id);
+          closeModal();
+          showToast('Sale deleted', { actionLabel: 'Undo', onAction: () => Store.undoLastAction() });
+        });
+      }
+
+      body.querySelector('#sale-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const packs = Math.max(1, Number(packsInput.value) || 1);
+        const packSize = customPackMode ? Math.max(0.05, Number(customInput.value) || 0.25) : selectedPack;
+        const payDate = payDateInput.value.trim();
+        Store.upsertSale({
+          id: existing ? existing.id : undefined,
+          date: body.querySelector('#sf-date').value,
+          customer: body.querySelector('#sf-customer').value,
+          item: selectedItem,
+          packSize,
+          packs,
+          qtyKg: Store.round2(packSize * packs),
+          rate: Number(rateInput.value) || 0,
+          paymentDate: payDate,
+          paymentMode: payDate ? (selectedMode || 'Gpay') : selectedMode
+        });
+        closeModal();
+        showToast(isEdit ? 'Sale updated' : 'Sale added', { type: 'success' });
+      });
+
+      refreshSummary();
+    });
+  }
+
+  /* ========================================================================
+     3. PURCHASES TAB
+     ======================================================================== */
+  function renderPurchases() {
+    const el = document.getElementById('view-purchases');
+    const state = Store.getState();
+    const m = Store.computeDashboardMetrics();
+    const [pA, pB] = state.partners;
+    const items = state.rates.map((r) => r.item);
+    const search = ui.purchasesSearch.trim().toLowerCase();
+
+    const filtered = state.purchases
+      .map((p) => ({ raw: p, d: Store.computePurchaseDerived(p) }))
+      .filter(({ raw, d }) => {
+        if (ui.purchasesFilter === 'incomplete' && !d.isIncomplete) return false;
+        if (ui.purchasesFilter === 'reconciled' && d.isIncomplete) return false;
+        if (ui.purchasesFilter.startsWith('item:')) {
+          if (raw.item.toLowerCase() !== ui.purchasesFilter.slice(5).toLowerCase()) return false;
+        }
+        if (search) {
+          const hay = `${raw.item} ${raw.paymentMode} ${raw.date} ${d.issues.join(' ')}`.toLowerCase();
+          if (!hay.includes(search)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (b.raw.date || '').localeCompare(a.raw.date || ''));
+
+    el.innerHTML = `
+      <div class="summary-strip">
+        <div class="strip-tile">
+          <div class="strip-label">Total Landed</div>
+          <div class="strip-val num">${Store.formatINR(m.totalPurchaseCost)}</div>
+        </div>
+        <div class="strip-tile">
+          <div class="strip-label">Transport</div>
+          <div class="strip-val num">${Store.formatINR(m.totalTransport)}</div>
+        </div>
+        <div class="strip-tile">
+          <div class="strip-label">Flagged</div>
+          <div class="strip-val ${m.incompletePurchases > 0 ? 'danger' : 'good'} num">${m.incompletePurchases}</div>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <div class="search-box">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input type="search" class="search-input" id="pur-search-input" placeholder="Search item, mode, date…" value="${esc(ui.purchasesSearch)}" />
+          ${ui.purchasesSearch ? `<button type="button" class="search-clear" id="pur-search-clear" aria-label="Clear search">✕</button>` : ''}
+        </div>
+      </div>
+
+      <div class="chip-row">
+        <button type="button" class="filter-chip ${ui.purchasesFilter === 'all' ? 'active' : ''}" data-pfilter="all">All (${state.purchases.length})</button>
+        <button type="button" class="filter-chip flag ${ui.purchasesFilter === 'incomplete' ? 'active' : ''}" data-pfilter="incomplete">Incomplete (${m.incompletePurchases})</button>
+        <button type="button" class="filter-chip ${ui.purchasesFilter === 'reconciled' ? 'active' : ''}" data-pfilter="reconciled">Reconciled</button>
+        ${items.map((name) => `
+          <button type="button" class="filter-chip ${ui.purchasesFilter === `item:${name}` ? 'active' : ''}" data-pfilter="item:${esc(name)}">
+            <span class="item-dot" style="background:${Store.getItemColor(name)};width:8px;height:8px;"></span>${esc(name)}
+          </button>
+        `).join('')}
+      </div>
+
+      <div class="entry-list">
+        ${filtered.length === 0 ? `
+          <div class="empty-state">
+            <h4>No matching purchases</h4>
+            <p>All clear here — or add a new stock purchase entry.</p>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-empty-add-pur">+ Add Purchase</button>
+          </div>
+        ` : filtered.map(({ raw, d }) => {
+          const totalForBar = Math.max(d.totalCost, d.partnerSum, 1);
+          const pctA = Math.max(0, (d.partnerA / totalForBar) * 100);
+          const pctB = Math.max(0, (d.partnerB / totalForBar) * 100);
+          return `
+            <article class="entry-card ${d.isIncomplete ? 'incomplete-border' : 'paid-border'}">
+              <div class="entry-top">
+                <div class="entry-title-group">
+                  <h3 class="entry-title">
+                    <span class="item-dot" style="background:${Store.getItemColor(raw.item)};width:10px;height:10px;"></span>
+                    <span>${esc(raw.item)}</span>
+                    <span class="badge neutral">${Store.formatKG(d.qtyKg)}</span>
+                    ${d.isIncomplete
+                      ? `<span class="badge incomplete">⚠ Incomplete</span>`
+                      : `<span class="badge paid">Reconciled</span>`}
+                  </h3>
+                  <p class="entry-sub">
+                    <span>${Store.formatDateDisplay(raw.date)}</span>
+                    <span>·</span>
+                    <span>${esc(raw.paymentMode || '—')}</span>
+                  </p>
+                </div>
+                <div class="entry-right">
+                  <div class="entry-amount num">${Store.formatINR(d.totalCost)}</div>
+                  <div style="font-size:11.5px;color:var(--ink-muted);">${Store.formatINR(d.costPerKg)}/kg</div>
+                </div>
+              </div>
+
+              <div class="purchase-grid">
+                <div class="p-cell">
+                  <div class="p-cell-label">Amount Paid</div>
+                  <div class="p-cell-val num">${Store.formatINR(d.amountPaid)}</div>
+                </div>
+                <div class="p-cell">
+                  <div class="p-cell-label">Transport</div>
+                  <div class="p-cell-val num ${d.transportBlank ? 'missing' : ''}">
+                    ${d.transportBlank ? 'Blank' : Store.formatINR(d.transportCharges)}
+                  </div>
+                </div>
+                <div class="p-cell">
+                  <div class="p-cell-label">Cost / KG</div>
+                  <div class="p-cell-val num">${Store.formatINR(d.costPerKg)}</div>
+                </div>
+              </div>
+
+              <div class="purchase-splits">
+                <div class="split-labels">
+                  <span><span class="dot partner-a" style="margin-right:4px;"></span>${esc(pA)}: ${d.partnerABlank ? '<span style="color:var(--danger)">Blank</span>' : Store.formatINR(d.partnerA)}</span>
+                  <span>${esc(pB)}: ${d.partnerBBlank ? '<span style="color:var(--danger)">Blank</span>' : Store.formatINR(d.partnerB)} <span class="dot partner-b" style="margin-left:4px;"></span></span>
+                </div>
+                <div class="split-bar">
+                  <div class="partner-bar-seg a" style="width:${pctA}%"></div>
+                  <div class="partner-bar-seg b" style="width:${pctB}%"></div>
+                </div>
+              </div>
+
+              ${d.isIncomplete ? `
+                <div class="issue-list">
+                  ${d.issues.map((iss) => `<span class="badge incomplete">${esc(iss)}</span>`).join('')}
+                </div>
+              ` : ''}
+
+              <div class="entry-meta-row">
+                <span style="color:${d.isIncomplete ? 'var(--danger)' : 'var(--ink-muted)'};font-weight:${d.isIncomplete ? '700' : '500'};">
+                  ${d.isIncomplete ? 'Needs reconciliation' : `Splits match ${Store.formatINR(d.partnerSum)}`}
+                </span>
+                <div class="entry-actions">
+                  <button type="button" class="btn ${d.isIncomplete ? 'btn-primary' : 'btn-ghost'} btn-sm" data-edit-pur="${esc(raw.id)}">
+                    ${d.isIncomplete ? 'Complete Entry' : 'Edit'}
+                  </button>
+                </div>
+              </div>
+            </article>
+          `;
+        }).join('')}
+      </div>
+    `;
+
+    const pInput = document.getElementById('pur-search-input');
+    pInput.addEventListener('input', (e) => {
+      ui.purchasesSearch = e.target.value;
+      const pos = e.target.selectionStart;
+      renderPurchases();
+      const ref = document.getElementById('pur-search-input');
+      if (ref) { ref.focus(); ref.setSelectionRange(pos, pos); }
+    });
+    const pClear = document.getElementById('pur-search-clear');
+    if (pClear) pClear.addEventListener('click', () => { ui.purchasesSearch = ''; renderPurchases(); });
+
+    const emptyAdd = document.getElementById('btn-empty-add-pur');
+    if (emptyAdd) emptyAdd.addEventListener('click', () => openPurchaseModal());
+
+    el.querySelectorAll('[data-pfilter]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        ui.purchasesFilter = chip.dataset.pfilter;
+        renderPurchases();
+      });
+    });
+
+    el.querySelectorAll('[data-edit-pur]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const found = state.purchases.find((p) => p.id === btn.dataset.editPur);
+        if (found) openPurchaseModal(found);
+      });
+    });
+  }
+
+  function openPurchaseModal(existing = null) {
+    const state = Store.getState();
+    const [pA, pB] = state.partners;
+    const items = state.rates.map((r) => r.item);
+    const isEdit = Boolean(existing);
+
+    const draft = existing
+      ? { ...existing }
+      : {
+          id: '',
+          date: Store.todayISO(),
+          item: items[0] || 'Varikee',
+          amountPaid: '',
+          qtyKg: '',
+          paymentMode: 'Gpay',
+          transportCharges: '',
+          partnerA: '',
+          partnerB: ''
+        };
+
+    const html = `
+      <form id="purchase-form">
+        <div class="form-grid" style="margin-bottom:12px;">
+          <div class="form-group">
+            <label class="form-label" for="pf-date">Date of Purchase</label>
+            <input type="date" id="pf-date" class="form-control" required value="${esc(draft.date)}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Payment Mode</label>
+            <div class="seg-group" id="pf-mode-group">
+              ${['Gpay', 'Cash', 'UPI'].map((mode) => `
+                <button type="button" class="seg-btn ${draft.paymentMode === mode ? 'active' : ''}" data-mode="${mode}" style="min-width:50px;padding:0 6px;">${mode}</button>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Purchase Item</label>
+          <div class="seg-group" id="pf-item-group">
+            ${items.map((name) => `
+              <button type="button" class="seg-btn ${draft.item.toLowerCase() === name.toLowerCase() ? 'active' : ''}" data-item="${esc(name)}">${esc(name)}</button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="form-grid" style="margin-bottom:12px;">
+          <div class="form-group">
+            <label class="form-label" for="pf-amount">Amount Paid (₹)</label>
+            <input type="number" step="any" min="0" id="pf-amount" class="form-control num" required placeholder="e.g. 4000" value="${esc(draft.amountPaid)}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="pf-qty">QTY (KG)</label>
+            <input type="number" step="any" min="0.01" id="pf-qty" class="form-control num" required placeholder="e.g. 20" value="${esc(draft.qtyKg)}" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="pf-transport">
+            <span>Transport Charges (₹)</span>
+            <span style="font-weight:500;color:var(--ink-muted);">blank flags review</span>
+          </label>
+          <input type="number" step="any" min="0" id="pf-transport" class="form-control num" placeholder="Leave blank if unknown" value="${draft.transportCharges === null || draft.transportCharges === undefined ? '' : esc(draft.transportCharges)}" />
+          <div class="helper-chip-row">
+            <button type="button" class="helper-chip" id="pf-trans-zero">₹0 (No transport)</button>
+            <button type="button" class="helper-chip" id="pf-trans-250">+ ₹250</button>
+          </div>
+        </div>
+
+        <div class="computed-box">
+          <div class="computed-row"><span>Landed Total Cost</span><strong id="pf-total-cost">₹0</strong></div>
+          <div class="computed-row"><span>Landed Cost / KG</span><strong id="pf-cost-kg">₹0</strong></div>
+          <div class="computed-row computed-total">
+            <span>Split Variance</span>
+            <strong id="pf-variance" style="color:var(--success);">₹0</strong>
+          </div>
+        </div>
+
+        <div class="form-grid" style="margin-bottom:6px;">
+          <div class="form-group">
+            <label class="form-label" for="pf-pa">${esc(pA)} (₹)</label>
+            <input type="number" step="any" min="0" id="pf-pa" class="form-control num" placeholder="Share ₹" value="${draft.partnerA === null || draft.partnerA === undefined ? '' : esc(draft.partnerA)}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="pf-pb">${esc(pB)} (₹)</label>
+            <input type="number" step="any" min="0" id="pf-pb" class="form-control num" placeholder="Share ₹" value="${draft.partnerB === null || draft.partnerB === undefined ? '' : esc(draft.partnerB)}" />
+          </div>
+        </div>
+        <div class="helper-chip-row" style="margin-bottom:10px;">
+          <button type="button" class="helper-chip" id="pf-split-50">Split 50/50</button>
+          <button type="button" class="helper-chip" id="pf-all-a">All ${esc(pA)}</button>
+          <button type="button" class="helper-chip" id="pf-all-b">All ${esc(pB)}</button>
+          <button type="button" class="helper-chip" id="pf-fill-rem">Fill Balance</button>
+        </div>
+
+        <div class="form-actions">
+          ${isEdit ? `<button type="button" class="btn btn-danger-outline" id="pf-delete">Delete</button>` : ''}
+          <button type="submit" class="btn btn-primary">${isEdit ? 'Save Purchase' : 'Add Purchase'}</button>
+        </div>
+      </form>
+    `;
+
+    openModal(isEdit ? 'Edit Purchase' : 'New Purchase', html, (body) => {
+      let selectedItem = draft.item;
+      let selectedMode = draft.paymentMode || 'Gpay';
+
+      const amtInput = body.querySelector('#pf-amount');
+      const qtyInput = body.querySelector('#pf-qty');
+      const transInput = body.querySelector('#pf-transport');
+      const paInput = body.querySelector('#pf-pa');
+      const pbInput = body.querySelector('#pf-pb');
+
+      function calcTotal() {
+        const amt = Number(amtInput.value) || 0;
+        const trans = transInput.value === '' ? 0 : (Number(transInput.value) || 0);
+        return Store.round2(amt + trans);
+      }
+
+      function refresh() {
+        const total = calcTotal();
+        const qty = Number(qtyInput.value) || 0;
+        const cpk = qty > 0 ? total / qty : 0;
+        const pa = paInput.value === '' ? 0 : (Number(paInput.value) || 0);
+        const pb = pbInput.value === '' ? 0 : (Number(pbInput.value) || 0);
+        const variance = Store.round2(total - (pa + pb));
+
+        body.querySelector('#pf-total-cost').textContent = Store.formatINR(total);
+        body.querySelector('#pf-cost-kg').textContent = qty > 0 ? `${Store.formatINR(cpk)}/kg` : '—';
+        const vEl = body.querySelector('#pf-variance');
+        vEl.textContent = Math.abs(variance) < 0.01 ? 'Balanced ✓' : Store.formatINR(variance);
+        vEl.style.color = Math.abs(variance) < 0.01 ? 'var(--success)' : 'var(--danger)';
+      }
+
+      body.querySelectorAll('#pf-item-group .seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectedItem = btn.dataset.item;
+          body.querySelectorAll('#pf-item-group .seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        });
+      });
+
+      body.querySelectorAll('#pf-mode-group .seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectedMode = btn.dataset.mode;
+          body.querySelectorAll('#pf-mode-group .seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        });
+      });
+
+      body.querySelector('#pf-trans-zero').addEventListener('click', () => { transInput.value = '0'; refresh(); });
+      body.querySelector('#pf-trans-250').addEventListener('click', () => { transInput.value = '250'; refresh(); });
+
+      body.querySelector('#pf-split-50').addEventListener('click', () => {
+        const total = calcTotal();
+        const half = Store.round2(total / 2);
+        paInput.value = half;
+        pbInput.value = Store.round2(total - half);
+        refresh();
+      });
+      body.querySelector('#pf-all-a').addEventListener('click', () => {
+        paInput.value = calcTotal();
+        pbInput.value = 0;
+        refresh();
+      });
+      body.querySelector('#pf-all-b').addEventListener('click', () => {
+        paInput.value = 0;
+        pbInput.value = calcTotal();
+        refresh();
+      });
+      body.querySelector('#pf-fill-rem').addEventListener('click', () => {
+        const total = calcTotal();
+        if (paInput.value !== '' && pbInput.value === '') {
+          pbInput.value = Math.max(0, Store.round2(total - Number(paInput.value)));
+        } else if (pbInput.value !== '' && paInput.value === '') {
+          paInput.value = Math.max(0, Store.round2(total - Number(pbInput.value)));
+        } else if (paInput.value === '' && pbInput.value === '') {
+          const half = Store.round2(total / 2);
+          paInput.value = half;
+          pbInput.value = Store.round2(total - half);
+        }
+        refresh();
+      });
+
+      [amtInput, qtyInput, transInput, paInput, pbInput].forEach((inp) => inp.addEventListener('input', refresh));
+
+      const delBtn = body.querySelector('#pf-delete');
+      if (delBtn) {
+        delBtn.addEventListener('click', () => {
+          Store.deletePurchase(existing.id);
+          closeModal();
+          showToast('Purchase deleted', { actionLabel: 'Undo', onAction: () => Store.undoLastAction() });
+        });
+      }
+
+      body.querySelector('#purchase-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        Store.upsertPurchase({
+          id: existing ? existing.id : undefined,
+          date: body.querySelector('#pf-date').value,
+          item: selectedItem,
+          amountPaid: amtInput.value,
+          qtyKg: qtyInput.value,
+          paymentMode: selectedMode,
+          transportCharges: transInput.value === '' ? null : Number(transInput.value),
+          partnerA: paInput.value === '' ? null : Number(paInput.value),
+          partnerB: pbInput.value === '' ? null : Number(pbInput.value)
+        });
+        closeModal();
+        showToast(isEdit ? 'Purchase updated' : 'Purchase added', { type: 'success' });
+      });
+
+      refresh();
+    });
+  }
+
+  /* ========================================================================
+     4. RATES TAB (PRICE)
+     ======================================================================== */
+  function renderRates() {
+    const el = document.getElementById('view-rates');
+    const state = Store.getState();
+    const metrics = Store.computeDashboardMetrics();
+    const costMap = new Map(metrics.items.map((it) => [it.item.toLowerCase(), it.lastCostPerKg]));
+
+    el.innerHTML = `
+      <div class="card" style="padding:12px 14px;background:var(--primary-soft);border-color:#BFE0D2;">
+        <p style="margin:0;font-size:12.5px;color:#0F3B2E;">
+          <strong>PRICE Rate Card:</strong> Changes here auto-suggest selling rates in the Sales tab immediately. You can still override individual sale rates anytime.
+        </p>
+      </div>
+
+      <div id="rate-cards-list">
+        ${state.rates.map((r) => {
+          const lastCost = costMap.get(r.item.toLowerCase()) || 0;
+          const margin = lastCost > 0 ? Store.round2(r.price1kg - lastCost) : null;
+          return `
+            <div class="rate-card" data-rate-id="${esc(r.id)}">
+              <div class="rate-card-head">
+                <span class="item-chip-title">
+                  <span class="item-dot" style="background:${r.color || Store.getItemColor(r.item)}"></span>
+                  ${esc(r.item)}
+                </span>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn btn-secondary btn-sm" data-autofill-rate="${esc(r.id)}" title="Set 1/2 KG and 1/4 KG from 1 KG price">Auto ½ &amp; ¼</button>
+                  <button type="button" class="btn btn-primary btn-sm" data-save-rate="${esc(r.id)}">Save</button>
+                </div>
+              </div>
+
+              <div class="rate-inputs">
+                <div class="rate-field">
+                  <label>1 KG</label>
+                  <div class="rate-input-wrap">
+                    <span>₹</span>
+                    <input type="number" step="1" min="0" class="rate-input" data-field="price1kg" value="${esc(r.price1kg)}" />
+                  </div>
+                </div>
+                <div class="rate-field">
+                  <label>1/2 KG</label>
+                  <div class="rate-input-wrap">
+                    <span>₹</span>
+                    <input type="number" step="1" min="0" class="rate-input" data-field="priceHalf" value="${esc(r.priceHalf)}" />
+                  </div>
+                </div>
+                <div class="rate-field">
+                  <label>1/4 KG</label>
+                  <div class="rate-input-wrap">
+                    <span>₹</span>
+                    <input type="number" step="1" min="0" class="rate-input" data-field="priceQuarter" value="${esc(r.priceQuarter)}" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="rate-foot">
+                <span>
+                  ${lastCost > 0
+                    ? `Last Cost: <strong class="num">${Store.formatINR(lastCost)}/kg</strong> · Est. margin: <strong class="num" style="color:${margin >= 0 ? 'var(--success)' : 'var(--danger)'};">${Store.formatINR(margin)}/kg</strong>`
+                    : `No purchase history yet`}
+                </span>
+                ${state.rates.length > 1 ? `<button type="button" style="border:none;background:none;color:var(--danger);font-size:12px;font-weight:700;padding:2px 4px;" data-del-rate="${esc(r.id)}">Remove</button>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+
+    el.querySelectorAll('[data-autofill-rate]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const card = btn.closest('.rate-card');
+        const p1 = Number(card.querySelector('[data-field="price1kg"]').value) || 0;
+        const pHalf = Store.round2(p1 / 2);
+        const pQuarter = Store.round2(pHalf / 2);
+        card.querySelector('[data-field="priceHalf"]').value = pHalf;
+        card.querySelector('[data-field="priceQuarter"]').value = pQuarter;
+        showToast('Half & quarter rates filled — tap Save');
+      });
+    });
+
+    el.querySelectorAll('[data-save-rate]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.saveRate;
+        const card = btn.closest('.rate-card');
+        const existing = state.rates.find((r) => r.id === id);
+        if (!existing) return;
+        Store.upsertRate({
+          ...existing,
+          price1kg: Number(card.querySelector('[data-field="price1kg"]').value) || 0,
+          priceHalf: Number(card.querySelector('[data-field="priceHalf"]').value) || 0,
+          priceQuarter: Number(card.querySelector('[data-field="priceQuarter"]').value) || 0
+        });
+        showToast(`${existing.item} rates updated`, { type: 'success' });
+      });
+    });
+
+    el.querySelectorAll('[data-del-rate]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.delRate;
+        Store.deleteRate(id);
+        showToast('Item removed from rate card', { actionLabel: 'Undo', onAction: () => Store.undoLastAction() });
+      });
+    });
+  }
+
+  function openAddRateModal() {
+    const html = `
+      <form id="rate-form">
+        <div class="form-group">
+          <label class="form-label" for="rf-item">Item Name</label>
+          <input type="text" id="rf-item" class="form-control" required placeholder="e.g. Coffee, Mixture" />
+        </div>
+        <div class="form-grid" style="margin-bottom:12px;">
+          <div class="form-group">
+            <label class="form-label" for="rf-1kg">1 KG Price (₹)</label>
+            <input type="number" step="1" min="0" id="rf-1kg" class="form-control num" required placeholder="320" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="rf-half">1/2 KG Price (₹)</label>
+            <input type="number" step="1" min="0" id="rf-half" class="form-control num" required placeholder="160" />
+          </div>
+        </div>
+        <div class="form-grid" style="margin-bottom:12px;">
+          <div class="form-group">
+            <label class="form-label" for="rf-quarter">1/4 KG Price (₹)</label>
+            <input type="number" step="1" min="0" id="rf-quarter" class="form-control num" required placeholder="80" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="rf-color">Accent Color</label>
+            <input type="color" id="rf-color" class="form-control" style="padding:4px;height:44px;" value="#0284C7" />
+          </div>
+        </div>
+        <div class="helper-chip-row" style="margin-bottom:10px;">
+          <button type="button" class="helper-chip" id="rf-auto">Auto-fill ½ &amp; ¼ from 1 KG</button>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Add Item to Rate Card</button>
+      </form>
+    `;
+    openModal('Add Rate Card Item', html, (body) => {
+      body.querySelector('#rf-auto').addEventListener('click', () => {
+        const p1 = Number(body.querySelector('#rf-1kg').value) || 0;
+        body.querySelector('#rf-half').value = Store.round2(p1 / 2);
+        body.querySelector('#rf-quarter').value = Store.round2(p1 / 4);
+      });
+      body.querySelector('#rate-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        Store.upsertRate({
+          item: body.querySelector('#rf-item').value,
+          price1kg: Number(body.querySelector('#rf-1kg').value) || 0,
+          priceHalf: Number(body.querySelector('#rf-half').value) || 0,
+          priceQuarter: Number(body.querySelector('#rf-quarter').value) || 0,
+          color: body.querySelector('#rf-color').value
+        });
+        closeModal();
+        showToast('Item added to Rate Card', { type: 'success' });
+      });
+    });
+  }
+
+  /* ========================================================================
+     5. WHATSAPP DAILY SUMMARY MODAL
+     ======================================================================== */
+  function openWhatsAppModal() {
+    const state = Store.getState();
+    const dates = Array.from(new Set(state.sales.map((s) => s.date).filter(Boolean))).sort((a, b) => b.localeCompare(a));
+    const defaultDate = dates.includes(Store.todayISO()) ? Store.todayISO() : '';
+
+    const html = `
+      <div class="form-group">
+        <label class="form-label" for="wa-date-select">Select Date</label>
+        <select id="wa-date-select" class="form-control">
+          <option value="">All Sales Dates (${state.sales.length} orders)</option>
+          ${dates.map((d) => `<option value="${esc(d)}" ${d === defaultDate ? 'selected' : ''}>${Store.formatDateDisplay(d)}${d === Store.todayISO() ? ' (Today)' : ''}</option>`).join('')}
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="wa-preview">WhatsApp Message Preview</label>
+        <textarea id="wa-preview" class="form-control" style="min-height:220px;font-family:inherit;"></textarea>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-secondary" id="wa-copy" style="flex:1;">Copy Text</button>
+        <button type="button" class="btn btn-whatsapp" id="wa-share" style="flex:1.2;">Share on WhatsApp</button>
+      </div>
+    `;
+
+    openModal('WhatsApp Daily Summary', html, (body) => {
+      const sel = body.querySelector('#wa-date-select');
+      const txt = body.querySelector('#wa-preview');
+
+      function updateText() {
+        txt.value = Store.buildWhatsAppSummary(sel.value);
+      }
+
+      sel.addEventListener('change', updateText);
+      updateText();
+
+      body.querySelector('#wa-copy').addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(txt.value);
+          showToast('Summary copied to clipboard', { type: 'success' });
+        } catch (e) {
+          txt.select();
+          document.execCommand('copy');
+          showToast('Summary copied', { type: 'success' });
+        }
+      });
+
+      body.querySelector('#wa-share').addEventListener('click', () => {
+        const url = `https://wa.me/?text=${encodeURIComponent(txt.value)}`;
+        window.open(url, '_blank', 'noopener,noreferrer');
+      });
+    });
+  }
+
+  /* ========================================================================
+     6. INSTALL APP MODAL (Android Chrome & iPhone Safari)
+     ======================================================================== */
+  function openInstallModal() {
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    const html = `
+      ${isStandalone ? `
+        <div class="settings-section" style="background:var(--success-soft);border-color:var(--success-border);">
+          <h3 style="color:var(--success);">✓ Already Installed</h3>
+          <p style="margin:0;color:#065F46;">Crate Ledger is running as an installed app on this device.</p>
+        </div>
+      ` : ''}
+
+      ${ui.deferredInstallPrompt ? `
+        <div class="settings-section" style="background:var(--primary-soft);border-color:#BFE0D2;">
+          <h3>Instant Install Available</h3>
+          <p>Add Crate Ledger directly to your Home Screen for one-tap offline access.</p>
+          <button type="button" class="btn btn-primary btn-block" id="btn-prompt-install">Install Crate Ledger</button>
+        </div>
+      ` : ''}
+
+      <div class="settings-section">
+        <h3>Share as Android App (APK or Play-style Install)</h3>
+        <ol class="guide-steps">
+          <li><strong>Host on HTTPS (free, 1 min):</strong> Drag-and-drop this project folder onto <strong>app.netlify.com/drop</strong> (or GitHub Pages / Cloudflare Pages) to get an HTTPS link.</li>
+          <li><strong>Option A — Instant Android App:</strong> Share that link on WhatsApp. Open it in <strong>Android Chrome → ⋮ → Install app</strong>. It installs full-screen with the Crate Ledger icon and works offline.</li>
+          <li><strong>Option B — Downloadable .APK file:</strong> Paste your HTTPS link into <strong>pwabuilder.com</strong> → <strong>Package for Stores → Android</strong> to download a signed <code>.apk</code> file you can share directly on WhatsApp.</li>
+        </ol>
+      </div>
+
+      <div class="settings-section" style="margin-bottom:0;">
+        <h3>iPhone / iPad (Safari)</h3>
+        <ol class="guide-steps">
+          <li>Open the HTTPS link in <strong>Safari</strong> (Chrome on iOS cannot install PWAs directly).</li>
+          <li>Tap the <strong>Share</strong> icon (square with upward arrow) at the bottom bar.</li>
+          <li>Scroll down and tap <strong>Add to Home Screen</strong> → <strong>Add</strong>.</li>
+        </ol>
+      </div>
+    `;
+
+    openModal('Install Crate Ledger', html, (body) => {
+      const installBtn = body.querySelector('#btn-prompt-install');
+      if (installBtn && ui.deferredInstallPrompt) {
+        installBtn.addEventListener('click', async () => {
+          ui.deferredInstallPrompt.prompt();
+          const result = await ui.deferredInstallPrompt.userChoice;
+          if (result && result.outcome === 'accepted') {
+            showToast('Installing Crate Ledger…', { type: 'success' });
+          }
+          ui.deferredInstallPrompt = null;
+          closeModal();
+        });
+      }
+    });
+  }
+
+  /* ========================================================================
+     7. SETTINGS / BACKUP / IMPORT-EXPORT / LIVE SYNC MODAL
+     ======================================================================== */
+  function openSettingsModal() {
+    const state = Store.getState();
+    const cfg = Sync.getConfig();
+    const [pA, pB] = state.partners;
+
+    const html = `
+      <div class="settings-section">
+        <h3>Backup &amp; Excel Export</h3>
+        <p>Your ledger is stored offline in this browser. Export backups regularly or open CSVs in Excel.</p>
+        <div class="btn-grid" style="margin-bottom:8px;">
+          <button type="button" class="btn btn-primary btn-sm" id="exp-json">Export JSON</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="imp-json">Import JSON</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="exp-sales-csv">Sales CSV</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="exp-pur-csv">Purchases CSV</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="exp-rates-csv">Rates CSV</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="imp-csv">Import CSV</button>
+        </div>
+        <p style="margin:0;font-size:11.5px;color:var(--ink-muted);">CSV import auto-detects Excel SALES, Purchase, and PRICE headers (including fractions like <code>1/4</code>, <code>1/2</code>, and <code>BISCUT</code>).</p>
+      </div>
+
+      <div class="settings-section">
+        <h3>Live Sync (Optional)</h3>
+        <p>Share real-time updates between ${esc(pA)} and ${esc(pB)}'s phones using a free Google Sheet or Supabase table.</p>
+
+        <div class="seg-group" id="sync-provider-group" style="margin-bottom:10px;">
+          <button type="button" class="seg-btn ${cfg.provider === 'none' ? 'active' : ''}" data-prov="none">Local Only</button>
+          <button type="button" class="seg-btn ${cfg.provider === 'sheets' ? 'active' : ''}" data-prov="sheets">Google Sheets</button>
+          <button type="button" class="seg-btn ${cfg.provider === 'supabase' ? 'active' : ''}" data-prov="supabase">Supabase</button>
+        </div>
+
+        <div id="sync-sheets-fields" ${cfg.provider === 'sheets' ? '' : 'hidden'}>
+          <div class="form-group">
+            <label class="form-label" for="sync-sheets-url">Apps Script Web App URL</label>
+            <input type="url" id="sync-sheets-url" class="form-control" placeholder="https://script.google.com/macros/s/.../exec" value="${esc(cfg.sheetsUrl)}" />
+          </div>
+          <details style="margin-bottom:10px;">
+            <summary style="font-size:12.5px;font-weight:700;color:var(--primary);cursor:pointer;">Show Google Apps Script code</summary>
+            <pre class="code-block" id="apps-script-preview">${esc(Sync.APPS_SCRIPT_CODE)}</pre>
+            <button type="button" class="btn btn-secondary btn-sm" id="copy-apps-script">Copy Apps Script</button>
+          </details>
+        </div>
+
+        <div id="sync-supabase-fields" ${cfg.provider === 'supabase' ? '' : 'hidden'}>
+          <div class="form-group">
+            <label class="form-label" for="sync-sb-url">Supabase Project URL</label>
+            <input type="url" id="sync-sb-url" class="form-control" placeholder="https://xyz.supabase.co" value="${esc(cfg.supabaseUrl)}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="sync-sb-key">Supabase Anon Public Key</label>
+            <input type="text" id="sync-sb-key" class="form-control" placeholder="eyJhbGciOi..." value="${esc(cfg.supabaseKey)}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="sync-sb-id">Shared Ledger ID</label>
+            <input type="text" id="sync-sb-id" class="form-control" value="${esc(cfg.ledgerId || 'vijiyan-gokul-main')}" />
+          </div>
+          <details style="margin-bottom:10px;">
+            <summary style="font-size:12.5px;font-weight:700;color:var(--primary);cursor:pointer;">Show Supabase SQL schema</summary>
+            <pre class="code-block">${esc(Sync.SUPABASE_SQL)}</pre>
+            <button type="button" class="btn btn-secondary btn-sm" id="copy-sb-sql">Copy SQL</button>
+          </details>
+        </div>
+
+        <div id="sync-controls" ${cfg.provider === 'none' ? 'hidden' : ''}>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;margin-bottom:10px;">
+            <input type="checkbox" id="sync-auto" ${cfg.autoSync ? 'checked' : ''} style="width:18px;height:18px;" />
+            Auto-push changes when online
+          </label>
+          <div class="btn-grid">
+            <button type="button" class="btn btn-primary btn-sm" id="sync-push-now">↑ Push Local</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="sync-pull-now">↓ Pull Remote</button>
+          </div>
+          ${cfg.lastSyncedAt ? `<p style="margin:8px 0 0;font-size:11.5px;color:var(--ink-muted);">Last synced: ${new Date(cfg.lastSyncedAt).toLocaleString('en-IN')}</p>` : ''}
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm btn-block" id="sync-save-cfg" style="margin-top:8px;">Save Sync Settings</button>
+      </div>
+
+      <div class="settings-section">
+        <h3>Partner Names</h3>
+        <div class="form-grid" style="margin-bottom:8px;">
+          <div class="form-group">
+            <label class="form-label" for="partner-a-name">Partner 1</label>
+            <input type="text" id="partner-a-name" class="form-control" value="${esc(pA)}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="partner-b-name">Partner 2</label>
+            <input type="text" id="partner-b-name" class="form-control" value="${esc(pB)}" />
+          </div>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="save-partners">Update Names</button>
+      </div>
+
+      <div class="settings-section">
+        <h3>App Lock &amp; Login</h3>
+        <p>Signed in as <strong>${esc(Auth.getCurrentUser())}</strong>. Lock the app when handing the phone over, or update credentials below.</p>
+        <button type="button" class="btn btn-secondary btn-sm btn-block" id="btn-lock-now" style="margin-bottom:10px;">Lock App / Sign Out</button>
+        <details>
+          <summary style="font-size:12.5px;font-weight:700;color:var(--primary);cursor:pointer;">Change User ID or Password</summary>
+          <div class="form-grid" style="margin:8px 0;">
+            <div class="form-group">
+              <label class="form-label" for="chg-cur-pass">Current Password</label>
+              <input type="password" id="chg-cur-pass" class="form-control" placeholder="Current" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="chg-new-user">New User ID</label>
+              <input type="text" id="chg-new-user" class="form-control" value="${esc(Auth.getCurrentUser())}" autocapitalize="characters" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="chg-new-pass">New Password</label>
+            <input type="password" id="chg-new-pass" class="form-control" placeholder="Min 4 characters" />
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-save-creds">Update Login</button>
+        </details>
+      </div>
+
+      <div class="settings-section" style="margin-bottom:0;border-color:var(--danger-border);background:var(--danger-soft);">
+        <h3 style="color:var(--danger);">Reset Sample Data</h3>
+        <p style="color:#8A1C13;">Restore the original sample rows from your Excel workbook (SALES, Purchase, PRICE).</p>
+        <button type="button" class="btn btn-danger-outline btn-sm" id="btn-reset-demo">Restore Sample Workbook Data</button>
+      </div>
+    `;
+
+    openModal('Backup, Sync & Settings', html, (body) => {
+      const fileInput = document.getElementById('hidden-file-input');
+      let selectedProv = cfg.provider;
+
+      body.querySelector('#exp-json').addEventListener('click', () => {
+        downloadFile(`crate-ledger-backup-${Store.todayISO()}.json`, Store.exportJSON(), 'application/json');
+        showToast('JSON backup downloaded', { type: 'success' });
+      });
+      body.querySelector('#exp-sales-csv').addEventListener('click', () => {
+        downloadFile(`crate-ledger-sales-${Store.todayISO()}.csv`, Store.exportSalesCSV(), 'text/csv;charset=utf-8');
+        showToast('Sales CSV downloaded', { type: 'success' });
+      });
+      body.querySelector('#exp-pur-csv').addEventListener('click', () => {
+        downloadFile(`crate-ledger-purchases-${Store.todayISO()}.csv`, Store.exportPurchasesCSV(), 'text/csv;charset=utf-8');
+        showToast('Purchases CSV downloaded', { type: 'success' });
+      });
+      body.querySelector('#exp-rates-csv').addEventListener('click', () => {
+        downloadFile(`crate-ledger-rates-${Store.todayISO()}.csv`, Store.exportRatesCSV(), 'text/csv;charset=utf-8');
+        showToast('Rates CSV downloaded', { type: 'success' });
+      });
+
+      body.querySelector('#imp-json').addEventListener('click', () => {
+        ui.importMode = 'json';
+        fileInput.accept = '.json,application/json';
+        fileInput.value = '';
+        fileInput.click();
+      });
+      body.querySelector('#imp-csv').addEventListener('click', () => {
+        ui.importMode = 'csv';
+        fileInput.accept = '.csv,text/csv';
+        fileInput.value = '';
+        fileInput.click();
+      });
+
+      body.querySelectorAll('#sync-provider-group .seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectedProv = btn.dataset.prov;
+          body.querySelectorAll('#sync-provider-group .seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+          body.querySelector('#sync-sheets-fields').hidden = selectedProv !== 'sheets';
+          body.querySelector('#sync-supabase-fields').hidden = selectedProv !== 'supabase';
+          body.querySelector('#sync-controls').hidden = selectedProv === 'none';
+        });
+      });
+
+      function persistSyncFields() {
+        Sync.saveConfig({
+          provider: selectedProv,
+          autoSync: body.querySelector('#sync-auto').checked,
+          sheetsUrl: body.querySelector('#sync-sheets-url').value.trim(),
+          supabaseUrl: body.querySelector('#sync-sb-url').value.trim(),
+          supabaseKey: body.querySelector('#sync-sb-key').value.trim(),
+          ledgerId: body.querySelector('#sync-sb-id').value.trim() || 'vijiyan-gokul-main'
+        });
+      }
+
+      body.querySelector('#sync-save-cfg').addEventListener('click', () => {
+        persistSyncFields();
+        showToast('Sync settings saved', { type: 'success' });
+      });
+
+      body.querySelector('#sync-push-now').addEventListener('click', async () => {
+        persistSyncFields();
+        const res = await Sync.push(Store.getState());
+        showToast(res.ok ? 'Pushed latest ledger to cloud!' : `Push failed: ${res.error}`, {
+          type: res.ok ? 'success' : 'error'
+        });
+      });
+
+      body.querySelector('#sync-pull-now').addEventListener('click', async () => {
+        persistSyncFields();
+        const res = await Sync.pull();
+        if (!res.ok) {
+          showToast(`Pull failed: ${res.error}`, { type: 'error' });
+        } else if (res.empty) {
+          showToast('Remote sheet/table is empty — tap Push Local first.');
+        } else {
+          try {
+            Store.replaceState(res.data, false);
+            showToast('Pulled latest ledger from cloud!', { type: 'success' });
+          } catch (err) {
+            showToast('Remote data format was invalid', { type: 'error' });
+          }
+        }
+      });
+
+      const copyTextSafe = async (value, successMsg) => {
+        try {
+          await navigator.clipboard.writeText(value);
+        } catch (e) {
+          const ta = document.createElement('textarea');
+          ta.value = value;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        showToast(successMsg, { type: 'success' });
+      };
+
+      const copyGS = body.querySelector('#copy-apps-script');
+      if (copyGS) copyGS.addEventListener('click', () => copyTextSafe(Sync.APPS_SCRIPT_CODE, 'Apps Script copied!'));
+      const copySQL = body.querySelector('#copy-sb-sql');
+      if (copySQL) copySQL.addEventListener('click', () => copyTextSafe(Sync.SUPABASE_SQL, 'SQL schema copied!'));
+
+      body.querySelector('#save-partners').addEventListener('click', () => {
+        Store.updatePartners(
+          body.querySelector('#partner-a-name').value,
+          body.querySelector('#partner-b-name').value
+        );
+        showToast('Partner names updated', { type: 'success' });
+      });
+
+      body.querySelector('#btn-lock-now').addEventListener('click', () => {
+        closeModal();
+        lockApp();
+      });
+
+      body.querySelector('#btn-save-creds').addEventListener('click', async () => {
+        const res = await Auth.updateCredentials(
+          Auth.getCurrentUser(),
+          body.querySelector('#chg-cur-pass').value,
+          body.querySelector('#chg-new-user').value,
+          body.querySelector('#chg-new-pass').value
+        );
+        if (res.ok) {
+          body.querySelector('#chg-cur-pass').value = '';
+          body.querySelector('#chg-new-pass').value = '';
+          showToast('Login credentials updated!', { type: 'success' });
+        } else {
+          showToast(res.error, { type: 'error' });
+        }
+      });
+
+      body.querySelector('#btn-reset-demo').addEventListener('click', () => {
+        Store.resetToSampleData();
+        closeModal();
+        showToast('Restored Excel sample data', { actionLabel: 'Undo', onAction: () => Store.undoLastAction() });
+      });
+    });
+  }
+
+  /* Main Render Dispatch */
+  function renderCurrentTab() {
+    updateNavBadges();
+    if (ui.activeTab === 'dashboard') renderDashboard();
+    else if (ui.activeTab === 'sales') renderSales();
+    else if (ui.activeTab === 'purchases') renderPurchases();
+    else if (ui.activeTab === 'rates') renderRates();
+  }
+
+  /* Smart Online Two-Way Sync (pulls newer remote data automatically on open/resume) */
+  let lastAutoPullTs = 0;
+  async function syncWithCloud(opts = { manual: false }) {
+    const cfg = Sync.getConfig();
+    if (cfg.provider === 'none') {
+      if (opts.manual) openSettingsModal();
+      return;
+    }
+    if (!navigator.onLine) {
+      if (opts.manual) showToast('Offline — changes stay saved locally', { type: 'error' });
+      return;
+    }
+    if (!opts.manual && Date.now() - lastAutoPullTs < 8000) return;
+    lastAutoPullTs = Date.now();
+
+    const res = await Sync.pull();
+    if (!res.ok) {
+      if (opts.manual) showToast(`Sync failed: ${res.error}`, { type: 'error' });
+      return;
+    }
+    if (res.empty) {
+      const pushed = await Sync.push(Store.getState());
+      if (opts.manual) {
+        showToast(pushed.ok ? 'Uploaded ledger to cloud!' : `Push failed: ${pushed.error}`, {
+          type: pushed.ok ? 'success' : 'error'
+        });
+      }
+      return;
+    }
+
+    const remoteTime = Date.parse(res.data && res.data.updatedAt ? res.data.updatedAt : '') || 0;
+    const localTime = Date.parse(Store.getState().updatedAt || '') || 0;
+    if (remoteTime > localTime) {
+      try {
+        Store.replaceState(res.data, false);
+        if (opts.manual) showToast('Updated with latest online entries!', { type: 'success' });
+        else showToast('Synced latest updates', { type: 'success', duration: 2200 });
+      } catch (err) {
+        if (opts.manual) showToast('Remote data format was invalid', { type: 'error' });
+      }
+    } else if (localTime > remoteTime) {
+      const pushed = await Sync.push(Store.getState());
+      if (opts.manual) {
+        showToast(pushed.ok ? 'Synced local changes online!' : `Push failed: ${pushed.error}`, {
+          type: pushed.ok ? 'success' : 'error'
+        });
+      }
+    } else if (opts.manual) {
+      showToast('Already up to date!', { type: 'success' });
+    }
+  }
+
+  /* Login Gate Helpers */
+  function showAuthGate() {
+    const gate = document.getElementById('auth-gate');
+    const errEl = document.getElementById('auth-error');
+    const passEl = document.getElementById('auth-pass');
+    gate.hidden = false;
+    errEl.hidden = true;
+    if (passEl) passEl.value = '';
+    document.body.style.overflow = 'hidden';
+    setTimeout(() => {
+      const userEl = document.getElementById('auth-user');
+      if (userEl && !userEl.value) userEl.focus();
+      else if (passEl) passEl.focus();
+    }, 80);
+  }
+
+  function hideAuthGate() {
+    const gate = document.getElementById('auth-gate');
+    gate.hidden = true;
+    document.body.style.overflow = '';
+  }
+
+  function lockApp() {
+    Auth.logout();
+    showAuthGate();
+    showToast('App locked');
+  }
+
+  function bindAuthGate() {
+    const form = document.getElementById('auth-form');
+    const card = form.closest('.auth-card');
+    const userEl = document.getElementById('auth-user');
+    const passEl = document.getElementById('auth-pass');
+    const remEl = document.getElementById('auth-remember');
+    const errEl = document.getElementById('auth-error');
+    const toggleBtn = document.getElementById('auth-toggle-pass');
+
+    toggleBtn.addEventListener('click', () => {
+      const isHidden = passEl.type === 'password';
+      passEl.type = isHidden ? 'text' : 'password';
+      toggleBtn.setAttribute('aria-label', isHidden ? 'Hide password' : 'Show password');
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errEl.hidden = true;
+      const ok = await Auth.verify(userEl.value, passEl.value);
+      if (ok) {
+        Auth.setSession(userEl.value, remEl.checked);
+        hideAuthGate();
+        showToast(`Welcome, ${Auth.getCurrentUser()}!`, { type: 'success' });
+        syncWithCloud({ manual: false });
+      } else {
+        errEl.textContent = 'Invalid User ID or Password. Please try again.';
+        errEl.hidden = false;
+        card.classList.remove('shake');
+        void card.offsetWidth;
+        card.classList.add('shake');
+        passEl.select();
+      }
+    });
+
+    if (Auth.isAuthenticated()) {
+      hideAuthGate();
+    } else {
+      showAuthGate();
+    }
+  }
+
+  /* Event Wiring & Boot */
+  function init() {
+    bindAuthGate();
+
+    // Bottom nav
+    document.querySelectorAll('.nav-item').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    // Header buttons
+    document.getElementById('btn-quick-sync').addEventListener('click', () => syncWithCloud({ manual: true }));
+    document.getElementById('btn-lock-header').addEventListener('click', lockApp);
+    document.getElementById('btn-install-header').addEventListener('click', openInstallModal);
+    document.getElementById('btn-sync-header').addEventListener('click', openSettingsModal);
+
+    // Contextual FAB
+    document.getElementById('fab-add').addEventListener('click', () => {
+      if (ui.activeTab === 'purchases') openPurchaseModal();
+      else if (ui.activeTab === 'rates') openAddRateModal();
+      else openSaleModal();
+    });
+
+    // Modal dismiss
+    document.getElementById('modal-close').addEventListener('click', closeModal);
+    document.getElementById('modal-backdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'modal-backdrop') closeModal();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !document.getElementById('modal-backdrop').hidden) closeModal();
+    });
+
+    // File import handler
+    document.getElementById('hidden-file-input').addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          if (ui.importMode === 'json' || file.name.toLowerCase().endsWith('.json')) {
+            Store.importJSON(String(reader.result));
+            closeModal();
+            showToast('JSON backup restored!', { type: 'success' });
+          } else {
+            const info = Store.importCSVSmart(String(reader.result));
+            closeModal();
+            showToast(`Imported ${info.count} ${info.type} rows!`, { type: 'success' });
+          }
+        } catch (err) {
+          showToast(err.message || 'Import failed', { type: 'error', duration: 5000 });
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    // Store & Sync subscriptions
+    Store.subscribe((nextState, meta) => {
+      renderCurrentTab();
+      if (meta && meta.notifySync) Sync.scheduleAutoPush(nextState);
+    });
+    Sync.subscribe(renderHeaderStatus);
+
+    // Install prompt capture (Android Chrome / Desktop Edge & Chrome)
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      ui.deferredInstallPrompt = e;
+      const btn = document.getElementById('btn-install-header');
+      if (btn) btn.style.background = 'rgba(246, 200, 95, 0.28)';
+    });
+
+    // Register Service Worker
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      navigator.serviceWorker.register('./sw.js').catch((err) => {
+        console.warn('Service worker registration skipped:', err);
+      });
+    }
+
+    // Handle initial hash & PWA shortcut query (?new=1)
+    const rawHash = location.hash.replace(/^#/, '');
+    const [tabPart, queryPart] = rawHash.split('?');
+    switchTab(tabPart || 'dashboard');
+    renderHeaderStatus();
+
+    if (queryPart && queryPart.includes('new=1')) {
+      if (tabPart === 'purchases') setTimeout(() => openPurchaseModal(), 120);
+      else if (tabPart === 'sales') setTimeout(() => openSaleModal(), 120);
+    }
+
+    // Auto-pull latest shared updates when online on open, reconnect, or tab resume
+    if (Auth.isAuthenticated()) syncWithCloud({ manual: false });
+    window.addEventListener('online', () => {
+      if (Auth.isAuthenticated()) syncWithCloud({ manual: false });
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && Auth.isAuthenticated()) syncWithCloud({ manual: false });
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();
