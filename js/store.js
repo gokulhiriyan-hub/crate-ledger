@@ -374,6 +374,127 @@
         }
       });
     }
+    if (!target.upiId) target.upiId = DEFAULT_UPI_ID;
+    if (!target.upiName) target.upiName = DEFAULT_UPI_NAME;
+  }
+
+  const DEFAULT_UPI_ID = 'vijayan.157-2@okhdfcbank';
+  const DEFAULT_UPI_NAME = 'Crate Ledger';
+
+  function getUpiConfig() {
+    return {
+      upiId: (state && state.upiId ? String(state.upiId).trim() : '') || DEFAULT_UPI_ID,
+      upiName: (state && state.upiName ? String(state.upiName).trim() : '') || DEFAULT_UPI_NAME
+    };
+  }
+
+  function updateUpiConfig(upiId, upiName) {
+    takeSnapshot();
+    state.upiId = String(upiId || '').trim() || DEFAULT_UPI_ID;
+    state.upiName = String(upiName || '').trim() || DEFAULT_UPI_NAME;
+    saveState(true);
+  }
+
+  function buildUpiUri(opts = {}) {
+    const { upiId, upiName } = getUpiConfig();
+    const params = [
+      `pa=${encodeURIComponent(upiId)}`,
+      `pn=${encodeURIComponent(upiName)}`,
+      `cu=INR`
+    ];
+    const amt = Number(opts.amount);
+    if (Number.isFinite(amt) && amt > 0) {
+      params.splice(2, 0, `am=${amt.toFixed(2)}`);
+    }
+    if (opts.note && String(opts.note).trim()) {
+      params.push(`tn=${encodeURIComponent(String(opts.note).trim().slice(0, 40))}`);
+    }
+    return `upi://pay?${params.join('&')}`;
+  }
+
+  function computeCollectionSummary() {
+    const today = todayISO();
+    const [y, m, d] = today.split('-').map(Number);
+    const todayDt = new Date(y, m - 1, d);
+    // Week: Monday (start) -> Sunday (end)
+    const dayOfWeek = todayDt.getDay(); // 0=Sun..6=Sat
+    const diffToMon = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+    const weekStartDt = new Date(y, m - 1, d + diffToMon);
+    const weekEndDt = new Date(weekStartDt.getFullYear(), weekStartDt.getMonth(), weekStartDt.getDate() + 6);
+    const toISO = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    const weekStart = toISO(weekStartDt);
+    const weekEnd = toISO(weekEndDt);
+    const monthPrefix = today.slice(0, 7);
+    const monthLabel = todayDt.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+
+    const makeBucket = (key, label, rangeLabel) => ({
+      key,
+      label,
+      rangeLabel,
+      collected: 0,
+      paidCount: 0,
+      salesTotal: 0,
+      orderCount: 0,
+      pending: 0,
+      pendingCount: 0,
+      byMode: {}
+    });
+
+    const dayB = makeBucket('day', 'Today', formatDateDisplay(today));
+    const weekB = makeBucket('week', 'This Week', `${formatDateShort(weekStart)} – ${formatDateShort(weekEnd)}`);
+    const monthB = makeBucket('month', 'This Month', monthLabel);
+
+    const addToBucket = (bucket, s, dDerived, isInSalesPeriod, isInPayPeriod) => {
+      if (isInSalesPeriod) {
+        bucket.salesTotal = round2(bucket.salesTotal + dDerived.amount);
+        bucket.orderCount += 1;
+        if (dDerived.status === 'Pending') {
+          bucket.pending = round2(bucket.pending + dDerived.amount);
+          bucket.pendingCount += 1;
+        }
+      }
+      if (isInPayPeriod && dDerived.status === 'Paid') {
+        bucket.collected = round2(bucket.collected + dDerived.amount);
+        bucket.paidCount += 1;
+        const mode = (s.paymentMode && s.paymentMode.trim()) || 'Paid';
+        bucket.byMode[mode] = round2((bucket.byMode[mode] || 0) + dDerived.amount);
+      }
+    };
+
+    state.sales.forEach((s) => {
+      const dd = computeSaleDerived(s);
+      const sd = s.date || '';
+      const pd = s.paymentDate || '';
+      addToBucket(dayB, s, dd, sd === today, pd === today);
+      addToBucket(weekB, s, dd, sd >= weekStart && sd <= weekEnd, pd >= weekStart && pd <= weekEnd);
+      addToBucket(monthB, s, dd, sd.startsWith(monthPrefix), pd.startsWith(monthPrefix));
+    });
+
+    return { day: dayB, week: weekB, month: monthB };
+  }
+
+  function buildCollectionWhatsAppText(periodKey = 'day') {
+    const cs = computeCollectionSummary();
+    const bucket = cs[periodKey] || cs.day;
+    const modeEntries = Object.entries(bucket.byMode);
+    const modeLine = modeEntries.length > 0
+      ? modeEntries.map(([k, v]) => `• ${k}: *${formatINR(v)}*`).join('\n')
+      : '• No payments collected yet';
+    const { upiId } = getUpiConfig();
+
+    return [
+      `📊 *Crate Ledger — ${bucket.label} Collection*`,
+      `📅 ${bucket.rangeLabel}`,
+      `────────────────────`,
+      `✅ Total Collected: *${formatINR(bucket.collected)}* (${bucket.paidCount} paid)`,
+      `💰 Total Sales: *${formatINR(bucket.salesTotal)}* (${bucket.orderCount} orders)`,
+      `⏳ Pending Due: *${formatINR(bucket.pending)}* (${bucket.pendingCount})`,
+      '',
+      `*Collected by Mode:*`,
+      modeLine,
+      '',
+      `💳 UPI ID: \`${upiId}\``
+    ].join('\n');
   }
 
   function getNextBillNo() {
@@ -587,7 +708,7 @@
     lines.push(
       bill.status === 'Paid'
         ? `Status: ✅ PAID (${bill.paymentMode || 'Paid'}${bill.paymentDate ? ` on ${formatDateShort(bill.paymentDate)}` : ''})`
-        : `Status: ⏳ PENDING`
+        : `Status: ⏳ PENDING\n💳 Pay via UPI: ${getUpiConfig().upiId}`
     );
     lines.push('', `Thank you for your business!`);
     return lines.join('\n');
@@ -688,6 +809,8 @@
     state = {
       schemaVersion: newState.schemaVersion || 1,
       partners: Array.isArray(newState.partners) && newState.partners.length >= 2 ? newState.partners : ['Vijiyan', 'Gokul'],
+      upiId: newState.upiId || DEFAULT_UPI_ID,
+      upiName: newState.upiName || DEFAULT_UPI_NAME,
       rates: newState.rates,
       sales: newState.sales,
       purchases: newState.purchases,
@@ -988,6 +1111,11 @@
     getArticleCodeForItem,
     findRateByArticleCode,
     getNextBillNo,
+    getUpiConfig,
+    updateUpiConfig,
+    buildUpiUri,
+    computeCollectionSummary,
+    buildCollectionWhatsAppText,
     getSuggestedRate,
     computeSaleDerived,
     computePurchaseDerived,
