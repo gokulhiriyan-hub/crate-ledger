@@ -80,7 +80,7 @@
   /* Header Sync Status */
   function renderHeaderStatus() {
     const { status, lastError } = Sync.getStatus();
-    const { config } = Sync.getConfig ? { config: Sync.getConfig() } : { config: {} };
+    const config = Sync.getConfig();
     const dot = document.getElementById('network-dot');
     const text = document.getElementById('sync-status-text');
     const syncBtn = document.getElementById('btn-quick-sync');
@@ -93,6 +93,9 @@
     } else if (status === 'syncing') {
       dot.classList.add('syncing');
       text.textContent = 'Syncing updates…';
+    } else if (status === 'needs-setup') {
+      dot.classList.add('needs-setup');
+      text.textContent = 'Sync setup needed · Tap here';
     } else if (status === 'error') {
       dot.classList.add('error');
       text.textContent = `Sync error: ${lastError ? lastError.slice(0, 26) : 'Tap settings'}`;
@@ -1571,6 +1574,7 @@
         </div>
 
         <div id="sync-supabase-fields" ${cfg.provider === 'supabase' ? '' : 'hidden'}>
+          <p class="sync-hint">In Supabase Dashboard → <strong>Project Settings → API</strong>, copy your Project URL and <code>anon public</code> key. (Or switch to <strong>Local Only</strong> / <strong>Google Sheets</strong>.)</p>
           <div class="form-group">
             <label class="form-label" for="sync-sb-url">Supabase Project URL</label>
             <input type="url" id="sync-sb-url" class="form-control" placeholder="https://xyz.supabase.co" value="${esc(cfg.supabaseUrl)}" />
@@ -1589,6 +1593,8 @@
             <button type="button" class="btn btn-secondary btn-sm" id="copy-sb-sql">Copy SQL</button>
           </details>
         </div>
+
+        <div class="sync-warning-note" id="sync-missing-note" hidden></div>
 
         <div id="sync-controls" ${cfg.provider === 'none' ? 'hidden' : ''}>
           <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;margin-bottom:10px;">
@@ -1684,6 +1690,31 @@
         fileInput.click();
       });
 
+      const missingNote = body.querySelector('#sync-missing-note');
+
+      function readDraftSyncCfg() {
+        return {
+          provider: selectedProv,
+          autoSync: body.querySelector('#sync-auto').checked,
+          sheetsUrl: body.querySelector('#sync-sheets-url').value.trim(),
+          supabaseUrl: body.querySelector('#sync-sb-url').value.trim(),
+          supabaseKey: body.querySelector('#sync-sb-key').value.trim(),
+          ledgerId: body.querySelector('#sync-sb-id').value.trim() || 'vijiyan-gokul-main'
+        };
+      }
+
+      function refreshMissingNote() {
+        const draft = readDraftSyncCfg();
+        const missing = Sync.getMissingFields(draft);
+        if (missing) {
+          missingNote.hidden = false;
+          missingNote.innerHTML = `<span>Enter <strong>${esc(missing)}</strong> to activate online sync — or tap <strong>Local Only</strong> to keep using the app without a warning.</span>`;
+        } else {
+          missingNote.hidden = true;
+          missingNote.innerHTML = '';
+        }
+      }
+
       body.querySelectorAll('#sync-provider-group .seg-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
           selectedProv = btn.dataset.prov;
@@ -1691,30 +1722,37 @@
           body.querySelector('#sync-sheets-fields').hidden = selectedProv !== 'sheets';
           body.querySelector('#sync-supabase-fields').hidden = selectedProv !== 'supabase';
           body.querySelector('#sync-controls').hidden = selectedProv === 'none';
+          refreshMissingNote();
         });
       });
 
+      ['#sync-sheets-url', '#sync-sb-url', '#sync-sb-key'].forEach((sel) => {
+        body.querySelector(sel).addEventListener('input', refreshMissingNote);
+      });
+
       function persistSyncFields() {
-        Sync.saveConfig({
-          provider: selectedProv,
-          autoSync: body.querySelector('#sync-auto').checked,
-          sheetsUrl: body.querySelector('#sync-sheets-url').value.trim(),
-          supabaseUrl: body.querySelector('#sync-sb-url').value.trim(),
-          supabaseKey: body.querySelector('#sync-sb-key').value.trim(),
-          ledgerId: body.querySelector('#sync-sb-id').value.trim() || 'vijiyan-gokul-main'
-        });
+        const draft = readDraftSyncCfg();
+        Sync.saveConfig(draft);
+        return draft;
       }
 
+      refreshMissingNote();
+
       body.querySelector('#sync-save-cfg').addEventListener('click', () => {
-        persistSyncFields();
-        showToast('Sync settings saved', { type: 'success' });
+        const draft = persistSyncFields();
+        const missing = Sync.getMissingFields(draft);
+        if (missing) {
+          showToast(`Saved — enter ${missing} or pick Local Only`);
+        } else {
+          showToast('Sync settings saved', { type: 'success' });
+        }
       });
 
       body.querySelector('#sync-push-now').addEventListener('click', async () => {
         persistSyncFields();
         const res = await Sync.push(Store.getState());
-        showToast(res.ok ? 'Pushed latest ledger to cloud!' : `Push failed: ${res.error}`, {
-          type: res.ok ? 'success' : 'error'
+        showToast(res.ok ? 'Pushed latest ledger to cloud!' : (res.needsSetup ? res.error : `Push failed: ${res.error}`), {
+          type: res.ok ? 'success' : (res.needsSetup ? '' : 'error')
         });
       });
 
@@ -1722,7 +1760,7 @@
         persistSyncFields();
         const res = await Sync.pull();
         if (!res.ok) {
-          showToast(`Pull failed: ${res.error}`, { type: 'error' });
+          showToast(res.needsSetup ? res.error : `Pull failed: ${res.error}`, { type: res.needsSetup ? '' : 'error' });
         } else if (res.empty) {
           showToast('Remote sheet/table is empty — tap Push Local first.');
         } else {
@@ -1808,6 +1846,13 @@
     const cfg = Sync.getConfig();
     if (cfg.provider === 'none') {
       if (opts.manual) openSettingsModal();
+      return;
+    }
+    if (!Sync.isConfigured(cfg)) {
+      if (opts.manual) {
+        openSettingsModal();
+        showToast(`Enter ${Sync.getMissingFields(cfg)} or switch to Local Only`);
+      }
       return;
     }
     if (!navigator.onLine) {
@@ -1933,6 +1978,10 @@
     });
 
     // Header buttons
+    document.getElementById('header-subtitle').addEventListener('click', () => {
+      const st = Sync.getStatus().status;
+      if (st === 'error' || st === 'needs-setup') openSettingsModal();
+    });
     document.getElementById('btn-quick-sync').addEventListener('click', () => syncWithCloud({ manual: true }));
     document.getElementById('btn-lock-header').addEventListener('click', lockApp);
     document.getElementById('btn-install-header').addEventListener('click', openInstallModal);
