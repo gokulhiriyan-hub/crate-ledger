@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E6B52"/>
+      <stop offset="100%" stop-color="#0F3B2E"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F6C85F"/>
+      <stop offset="100%" stop-color="#D99B26"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- Subtle ledger lines -->
+  <rect x="76" y="76" width="360" height="360" rx="64" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="6"/>
+  <!-- Stylized shipping/market crate + ledger bars -->
+  <g transform="translate(106, 118)">
+    <!-- Crate top lid -->
+    <rect x="0" y="0" width="300" height="58" rx="18" fill="url(#gold)"/>
+    <!-- Crate slats -->
+    <rect x="14" y="78" width="272" height="44" rx="12" fill="#F6F3EC"/>
+    <rect x="14" y="138" width="272" height="44" rx="12" fill="#F6F3EC" fill-opacity="0.92"/>
+    <rect x="14" y="198" width="272" height="52" rx="12" fill="#F6F3EC" fill-opacity="0.85"/>
+    <!-- Vertical crate braces -->
+    <rect x="42" y="68" width="26" height="192" rx="8" fill="#164E3D"/>
+    <rect x="232" y="68" width="26" height="192" rx="8" fill="#164E3D"/>
+    <!-- Rupee badge accent inside crate -->
+    <circle cx="150" cy="160" r="56" fill="#164E3D" stroke="url(#gold)" stroke-width="10"/>
+    <text x="150" y="182" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="68" font-weight="800" fill="#F6F3EC">&#8377;</text>
+  </g>
+</svg>
