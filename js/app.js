@@ -10,6 +10,13 @@
     salesSearch: '',
     purchasesFilter: 'all', // all | incomplete | reconciled | item:<name>
     purchasesSearch: '',
+    billCart: [], // { key, articleCode, item, packSize, packs, rate }
+    billCodeInput: '',
+    billQuickPack: 0.5,
+    billCustomer: '',
+    billDate: '',
+    billDiscount: '',
+    billPayStatus: 'Gpay', // 'pending' | 'Gpay' | 'Cash' | 'UPI'
     deferredInstallPrompt: null,
     activeModal: null,
     importMode: null
@@ -112,6 +119,16 @@
     const m = Store.computeDashboardMetrics();
     const bSales = document.getElementById('badge-sales');
     const bPurchases = document.getElementById('badge-purchases');
+    const bBilling = document.getElementById('badge-billing');
+    if (bBilling) {
+      const cartQty = ui.billCart.reduce((sum, l) => sum + (Number(l.packs) || 1), 0);
+      if (cartQty > 0) {
+        bBilling.hidden = false;
+        bBilling.textContent = cartQty > 99 ? '99+' : String(cartQty);
+      } else {
+        bBilling.hidden = true;
+      }
+    }
     if (m.pendingCount > 0) {
       bSales.hidden = false;
       bSales.textContent = m.pendingCount > 99 ? '99+' : String(m.pendingCount);
@@ -129,6 +146,10 @@
   function updateFab() {
     const fab = document.getElementById('fab-add');
     const label = document.getElementById('fab-label');
+    if (ui.activeTab === 'billing') {
+      fab.classList.add('hidden');
+      return;
+    }
     fab.classList.remove('hidden');
     if (ui.activeTab === 'sales' || ui.activeTab === 'dashboard') {
       label.textContent = 'Add Sale';
@@ -140,7 +161,7 @@
   }
 
   function switchTab(tabName) {
-    const valid = ['dashboard', 'sales', 'purchases', 'rates'];
+    const valid = ['dashboard', 'billing', 'sales', 'purchases', 'rates'];
     if (!valid.includes(tabName)) tabName = 'dashboard';
     ui.activeTab = tabName;
 
@@ -433,6 +454,408 @@
   }
 
   /* ========================================================================
+     1B. BILLING (POS) TAB — Article Codes 101 Tea, 102 Varikee, 103 Biscuit
+     ======================================================================== */
+  function addItemToBill(rateRow, packSize) {
+    if (!rateRow) return;
+    const pSize = Number(packSize) || 1;
+    const suggested = Store.getSuggestedRate(rateRow.item, pSize) || 0;
+    const key = `${rateRow.articleCode || rateRow.item}|${pSize}`;
+    const existing = ui.billCart.find((l) => l.key === key);
+    if (existing) {
+      existing.packs += 1;
+    } else {
+      ui.billCart.push({
+        key,
+        articleCode: rateRow.articleCode || Store.getArticleCodeForItem(rateRow.item),
+        item: rateRow.item,
+        packSize: pSize,
+        packs: 1,
+        rate: suggested
+      });
+    }
+    updateNavBadges();
+    showToast(`Added ${rateRow.articleCode ? `[${rateRow.articleCode}] ` : ''}${rateRow.item} (${Store.formatPackLabel(pSize)})`, { type: 'success', duration: 1500 });
+    renderBilling();
+  }
+
+  function openBillReceiptModal(bill) {
+    const waText = Store.buildBillWhatsAppText(bill);
+    const html = `
+      <div class="receipt-box" id="printable-receipt">
+        <div class="receipt-head">
+          <h3>CRATE LEDGER</h3>
+          <p>TAX / CASH MEMO · RECEIPT</p>
+        </div>
+        <div class="receipt-meta"><span><strong>Bill No:</strong> ${esc(bill.billNo)}</span><span><strong>Date:</strong> ${Store.formatDateShort(bill.date)}</span></div>
+        <div class="receipt-meta"><span><strong>Customer:</strong> ${esc(bill.customer)}</span><span><strong>Status:</strong> ${bill.status === 'Paid' ? `PAID (${esc(bill.paymentMode || 'Paid')})` : 'PENDING'}</span></div>
+
+        <table class="receipt-table">
+          <thead>
+            <tr>
+              <th>Code / Item</th>
+              <th>Qty</th>
+              <th>Rate</th>
+              <th>Amt</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${bill.lines.map((s) => {
+              const d = Store.computeSaleDerived(s);
+              const unitRate = s.unitRate !== undefined ? Number(s.unitRate) : d.rate;
+              const gross = Store.round2(unitRate * d.packs);
+              return `
+                <tr>
+                  <td>${s.articleCode ? `<strong>${esc(s.articleCode)}</strong> ` : ''}${esc(s.item)}<br><small style="color:#55615B;">${Store.formatPackLabel(d.packSize)}</small></td>
+                  <td>${d.packs}</td>
+                  <td class="num">${Store.formatINR(unitRate)}</td>
+                  <td class="num"><strong>${Store.formatINR(gross)}</strong></td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+
+        ${bill.discount > 0 ? `
+          <div class="receipt-total-row"><span>Subtotal</span><span class="num">${Store.formatINR(bill.subtotal)}</span></div>
+          <div class="receipt-total-row"><span>Discount</span><span class="num">-${Store.formatINR(bill.discount)}</span></div>
+        ` : ''}
+        <div class="receipt-total-row receipt-grand"><span>TOTAL</span><span class="num">${Store.formatINR(bill.grandTotal)}</span></div>
+        <p style="text-align:center;font-size:10.5px;color:#55615B;margin:10px 0 0;">Thank you for your business!</p>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" class="btn btn-secondary" id="rcp-copy">Copy</button>
+        <button type="button" class="btn btn-secondary" id="rcp-print">Print</button>
+        <button type="button" class="btn btn-whatsapp" id="rcp-wa" style="flex:1.3;">WhatsApp</button>
+      </div>
+    `;
+
+    openModal(`Bill ${bill.billNo}`, html, (body) => {
+      body.querySelector('#rcp-copy').addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(waText);
+        } catch (e) {
+          const ta = document.createElement('textarea');
+          ta.value = waText;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        showToast('Bill copied to clipboard!', { type: 'success' });
+      });
+      body.querySelector('#rcp-print').addEventListener('click', () => window.print());
+      body.querySelector('#rcp-wa').addEventListener('click', () => {
+        window.open(`https://wa.me/?text=${encodeURIComponent(waText)}`, '_blank', 'noopener,noreferrer');
+      });
+    });
+  }
+
+  function renderBilling() {
+    const el = document.getElementById('view-billing');
+    const state = Store.getState();
+    const customers = Store.getUniqueCustomers();
+    const bills = Store.getBillsGrouped();
+    const nextBillNo = Store.getNextBillNo();
+    if (!ui.billDate) ui.billDate = Store.todayISO();
+
+    const codeTrim = ui.billCodeInput.trim();
+    const matchedRate = codeTrim ? Store.findRateByArticleCode(codeTrim) : null;
+    const subtotal = Store.round2(
+      ui.billCart.reduce((sum, l) => sum + (Number(l.rate) || 0) * Math.max(1, Number(l.packs) || 1), 0)
+    );
+    const discount = Math.min(subtotal, Math.max(0, Store.round2(Number(ui.billDiscount) || 0)));
+    const grandTotal = Store.round2(subtotal - discount);
+
+    el.innerHTML = `
+      <div class="card">
+        <div class="card-header" style="margin-bottom:8px;">
+          <div>
+            <h2 class="card-title">Quick Billing (POS)</h2>
+            <p class="card-subtitle">Enter Article Code (${state.rates.filter((r) => r.articleCode).map((r) => `${esc(r.articleCode)} ${esc(r.item)}`).join(' · ')})</p>
+          </div>
+          <span class="badge paid">${esc(nextBillNo)}</span>
+        </div>
+
+        <form id="pos-code-form" class="pos-code-bar">
+          <input type="text" inputmode="numeric" id="pos-code-input" class="pos-code-input" placeholder="Code: 101, 102, 103…" value="${esc(ui.billCodeInput)}" autocomplete="off" />
+          <button type="submit" class="btn btn-primary" id="pos-code-add-btn">Add</button>
+        </form>
+
+        <div class="seg-group" style="margin-bottom:8px;">
+          ${[[0.25, '1/4 KG'], [0.5, '1/2 KG'], [1, '1 KG']].map(([val, lbl]) => `
+            <button type="button" class="seg-btn ${Math.abs(ui.billQuickPack - val) < 0.001 ? 'active' : ''}" data-qpack="${val}" style="min-height:34px;font-size:12px;">${lbl}</button>
+          `).join('')}
+        </div>
+
+        ${codeTrim ? `
+          <div class="pos-code-match ${matchedRate ? '' : 'miss'}">
+            ${matchedRate
+              ? `<span><strong>${esc(matchedRate.articleCode)} · ${esc(matchedRate.item)}</strong></span><span>${Store.formatPackLabel(ui.billQuickPack)}: ${Store.formatINR(Store.getSuggestedRate(matchedRate.item, ui.billQuickPack))}</span>`
+              : `<span>No item found for code "${esc(codeTrim)}"</span><span>Try 101–103</span>`}
+          </div>
+        ` : ''}
+
+        <div class="pos-catalog">
+          ${state.rates.map((r) => `
+            <div class="pos-item-card">
+              <div class="pos-item-head">
+                <span class="pos-item-name">
+                  <span class="code-badge">${esc(r.articleCode || '—')}</span>
+                  <span class="item-dot" style="background:${r.color || Store.getItemColor(r.item)};width:9px;height:9px;"></span>
+                  <span>${esc(r.item)}</span>
+                </span>
+                <span style="font-size:11.5px;color:var(--ink-muted);font-weight:700;">${Store.formatINR(r.price1kg)}/kg</span>
+              </div>
+              <div class="pos-pack-btns">
+                <button type="button" class="pos-pack-btn" data-add-id="${esc(r.id)}" data-add-pack="0.25">+ ¼ KG <span>${Store.formatINR(r.priceQuarter)}</span></button>
+                <button type="button" class="pos-pack-btn" data-add-id="${esc(r.id)}" data-add-pack="0.5">+ ½ KG <span>${Store.formatINR(r.priceHalf)}</span></button>
+                <button type="button" class="pos-pack-btn" data-add-id="${esc(r.id)}" data-add-pack="1">+ 1 KG <span>${Store.formatINR(r.price1kg)}</span></button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+
+      <!-- Current Bill Cart -->
+      <div class="card">
+        <div class="card-header" style="margin-bottom:10px;">
+          <div>
+            <h2 class="card-title">Current Bill · ${esc(nextBillNo)}</h2>
+            <p class="card-subtitle">${ui.billCart.length} ${ui.billCart.length === 1 ? 'line item' : 'line items'}</p>
+          </div>
+          ${ui.billCart.length > 0 ? `<button type="button" class="btn btn-ghost btn-sm" id="bill-clear-btn">Clear</button>` : ''}
+        </div>
+
+        ${ui.billCart.length === 0 ? `
+          <p style="margin:6px 0;font-size:13px;color:var(--ink-muted);text-align:center;">Type an article code (<strong>101</strong>, <strong>102</strong>, <strong>103</strong>) or tap a pack above to build a bill.</p>
+        ` : `
+          <div id="bill-lines-list">
+            ${ui.billCart.map((l, idx) => `
+              <div class="bill-line" data-line-idx="${idx}">
+                <div class="bill-line-top">
+                  <span style="display:flex;align-items:center;gap:6px;font-weight:800;font-size:14px;">
+                    <span class="code-badge soft">${esc(l.articleCode || '—')}</span>
+                    ${esc(l.item)} <span style="font-weight:600;color:var(--ink-secondary);font-size:12px;">(${Store.formatPackLabel(l.packSize)})</span>
+                  </span>
+                  <button type="button" class="icon-btn-sm" style="width:28px;height:28px;color:var(--danger);" data-rm-line="${idx}" aria-label="Remove line">✕</button>
+                </div>
+                <div class="bill-line-controls">
+                  <div class="qty-stepper">
+                    <button type="button" data-dec-line="${idx}" aria-label="Decrease">−</button>
+                    <span>${l.packs}</span>
+                    <button type="button" data-inc-line="${idx}" aria-label="Increase">+</button>
+                  </div>
+                  <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--ink-secondary);font-weight:700;">
+                    ₹ <input type="number" step="1" min="0" class="bill-rate-mini" data-rate-line="${idx}" value="${esc(l.rate)}" />
+                  </label>
+                  <strong class="num" style="font-size:15px;min-width:62px;text-align:right;">${Store.formatINR(l.rate * l.packs)}</strong>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+
+          <div class="form-grid" style="margin:10px 0;">
+            <div class="form-group">
+              <label class="form-label" for="bill-customer">Customer</label>
+              <input type="text" id="bill-customer" class="form-control" list="bill-cust-list" placeholder="Walk-in" value="${esc(ui.billCustomer)}" />
+              <datalist id="bill-cust-list">
+                ${customers.map((c) => `<option value="${esc(c)}"></option>`).join('')}
+              </datalist>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="bill-discount">Discount (₹)</label>
+              <input type="number" step="1" min="0" id="bill-discount" class="form-control num" placeholder="0" value="${esc(ui.billDiscount)}" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Payment Status</label>
+            <div class="seg-group" id="bill-pay-group">
+              ${[['Gpay', 'Gpay'], ['Cash', 'Cash'], ['UPI', 'UPI'], ['pending', 'Pending']].map(([val, lbl]) => `
+                <button type="button" class="seg-btn ${ui.billPayStatus === val ? 'active' : ''}" data-bpay="${val}" style="min-width:58px;padding:0 6px;">${lbl}</button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="computed-box">
+            <div class="computed-row"><span>Subtotal</span><strong id="bill-sub-val">${Store.formatINR(subtotal)}</strong></div>
+            ${discount > 0 ? `<div class="computed-row"><span>Discount</span><strong style="color:var(--danger);">-${Store.formatINR(discount)}</strong></div>` : ''}
+            <div class="computed-row computed-total"><span>Grand Total</span><strong id="bill-grand-val">${Store.formatINR(grandTotal)}</strong></div>
+          </div>
+
+          <button type="button" class="btn btn-primary btn-block" id="bill-save-btn" style="min-height:46px;font-size:15px;">
+            Generate Bill &amp; Save (${Store.formatINR(grandTotal)})
+          </button>
+        `}
+      </div>
+
+      ${bills.length > 0 ? `
+        <div class="section-heading">
+          <h3>Recent Bills (${bills.length})</h3>
+        </div>
+        <div class="entry-list">
+          ${bills.slice(0, 10).map((b) => `
+            <article class="entry-card ${b.status === 'Paid' ? 'paid-border' : 'pending-border'}">
+              <div class="entry-top">
+                <div class="entry-title-group">
+                  <h3 class="entry-title">
+                    <span class="code-badge">${esc(b.billNo)}</span>
+                    <span>${esc(b.customer)}</span>
+                    <span class="badge ${b.status === 'Paid' ? 'paid' : 'pending'}">${b.status}</span>
+                  </h3>
+                  <p class="entry-sub">
+                    <span>${b.lines.map((l) => `${l.articleCode ? `[${l.articleCode}] ` : ''}${l.item}`).join(', ')}</span>
+                    <span>· ${Store.formatDateShort(b.date)}</span>
+                  </p>
+                </div>
+                <div class="entry-right">
+                  <div class="entry-amount num">${Store.formatINR(b.grandTotal)}</div>
+                </div>
+              </div>
+              <div class="entry-meta-row">
+                <span>${b.status === 'Paid' ? `Paid via ${esc(b.paymentMode || 'Paid')}` : 'Pending due'}</span>
+                <div class="entry-actions">
+                  <button type="button" class="btn btn-secondary btn-sm" data-view-bill="${esc(b.billNo)}">View Receipt</button>
+                </div>
+              </div>
+            </article>
+          `).join('')}
+        </div>
+      ` : ''}
+    `;
+
+    // Bind quick article code input
+    const codeInp = el.querySelector('#pos-code-input');
+    codeInp.addEventListener('input', (e) => {
+      ui.billCodeInput = e.target.value;
+      const pos = e.target.selectionStart;
+      renderBilling();
+      const ref = document.getElementById('pos-code-input');
+      if (ref) { ref.focus(); ref.setSelectionRange(pos, pos); }
+    });
+
+    el.querySelector('#pos-code-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const found = Store.findRateByArticleCode(ui.billCodeInput);
+      if (!found) {
+        showToast('Enter a valid article code (101 Tea, 102 Varikee, 103 Biscuit)', { type: 'error' });
+        return;
+      }
+      ui.billCodeInput = '';
+      addItemToBill(found, ui.billQuickPack);
+      const ref = document.getElementById('pos-code-input');
+      if (ref) ref.focus();
+    });
+
+    el.querySelectorAll('[data-qpack]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.billQuickPack = Number(btn.dataset.qpack);
+        renderBilling();
+      });
+    });
+
+    el.querySelectorAll('[data-add-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const rateRow = state.rates.find((r) => r.id === btn.dataset.addId);
+        addItemToBill(rateRow, Number(btn.dataset.addPack));
+      });
+    });
+
+    const clearBtn = el.querySelector('#bill-clear-btn');
+    if (clearBtn) clearBtn.addEventListener('click', () => {
+      ui.billCart = [];
+      ui.billDiscount = '';
+      updateNavBadges();
+      renderBilling();
+    });
+
+    el.querySelectorAll('[data-dec-line]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.decLine);
+        if (ui.billCart[idx].packs > 1) ui.billCart[idx].packs -= 1;
+        else ui.billCart.splice(idx, 1);
+        updateNavBadges();
+        renderBilling();
+      });
+    });
+
+    el.querySelectorAll('[data-inc-line]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.incLine);
+        ui.billCart[idx].packs += 1;
+        updateNavBadges();
+        renderBilling();
+      });
+    });
+
+    el.querySelectorAll('[data-rm-line]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.billCart.splice(Number(btn.dataset.rmLine), 1);
+        updateNavBadges();
+        renderBilling();
+      });
+    });
+
+    el.querySelectorAll('[data-rate-line]').forEach((inp) => {
+      inp.addEventListener('change', (e) => {
+        const idx = Number(inp.dataset.rateLine);
+        ui.billCart[idx].rate = Math.max(0, Number(e.target.value) || 0);
+        renderBilling();
+      });
+    });
+
+    const custInp = el.querySelector('#bill-customer');
+    if (custInp) custInp.addEventListener('input', (e) => { ui.billCustomer = e.target.value; });
+
+    const discInp = el.querySelector('#bill-discount');
+    if (discInp) discInp.addEventListener('change', (e) => {
+      ui.billDiscount = e.target.value;
+      renderBilling();
+    });
+
+    el.querySelectorAll('[data-bpay]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.billPayStatus = btn.dataset.bpay;
+        renderBilling();
+      });
+    });
+
+    const saveBtn = el.querySelector('#bill-save-btn');
+    if (saveBtn) {
+      saveBtn.addEventListener('click', () => {
+        const isPending = ui.billPayStatus === 'pending';
+        const savedBill = Store.saveBill({
+          billNo: nextBillNo,
+          date: Store.todayISO(),
+          customer: ui.billCustomer.trim() || 'Walk-in',
+          discount: Number(ui.billDiscount) || 0,
+          paymentDate: isPending ? '' : Store.todayISO(),
+          paymentMode: isPending ? '' : ui.billPayStatus,
+          items: ui.billCart
+        });
+        ui.billCart = [];
+        ui.billCustomer = '';
+        ui.billDiscount = '';
+        updateNavBadges();
+        renderBilling();
+        showToast(`Saved bill ${savedBill.billNo}!`, { type: 'success' });
+        openBillReceiptModal(savedBill);
+      });
+    }
+
+    el.querySelectorAll('[data-view-bill]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const found = bills.find((b) => b.billNo === btn.dataset.viewBill);
+        if (found) openBillReceiptModal(found);
+      });
+    });
+  }
+
+  /* ========================================================================
      2. SALES TAB
      ======================================================================== */
   function renderSales() {
@@ -452,7 +875,7 @@
           if (raw.item.toLowerCase() !== targetItem) return false;
         }
         if (search) {
-          const hay = `${raw.customer} ${raw.item} ${raw.paymentMode} ${d.status} ${raw.date}`.toLowerCase();
+          const hay = `${raw.billNo || ''} ${raw.articleCode || Store.getArticleCodeForItem(raw.item)} ${raw.customer} ${raw.item} ${raw.paymentMode} ${d.status} ${raw.date}`.toLowerCase();
           if (!hay.includes(search)) return false;
         }
         return true;
@@ -484,7 +907,7 @@
       <div class="toolbar">
         <div class="search-box">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-          <input type="search" class="search-input" id="sales-search-input" placeholder="Search customer, item, mode…" value="${esc(ui.salesSearch)}" />
+          <input type="search" class="search-input" id="sales-search-input" placeholder="Search code, bill, customer, item…" value="${esc(ui.salesSearch)}" />
           ${ui.salesSearch ? `<button type="button" class="search-clear" id="sales-search-clear" aria-label="Clear search">✕</button>` : ''}
         </div>
         <button type="button" class="toolbar-btn" id="btn-sales-whatsapp" title="WhatsApp Daily Summary">
@@ -523,10 +946,12 @@
             <div class="entry-top">
               <div class="entry-title-group">
                 <h3 class="entry-title">
+                  ${raw.billNo ? `<span class="code-badge">${esc(raw.billNo)}</span>` : ''}
                   <span>${esc(raw.customer)}</span>
                   <span class="badge ${d.status === 'Paid' ? 'paid' : 'pending'}">${d.status}</span>
                 </h3>
                 <p class="entry-sub">
+                  ${raw.articleCode || Store.getArticleCodeForItem(raw.item) ? `<span class="code-badge soft">${esc(raw.articleCode || Store.getArticleCodeForItem(raw.item))}</span>` : ''}
                   <span class="item-dot" style="background:${Store.getItemColor(raw.item)};width:9px;height:9px;"></span>
                   <strong>${esc(raw.item)}</strong>
                   <span>·</span>
@@ -1279,6 +1704,7 @@
             <div class="rate-card" data-rate-id="${esc(r.id)}">
               <div class="rate-card-head">
                 <span class="item-chip-title">
+                  <input type="text" inputmode="numeric" class="rate-code-input" data-field="articleCode" value="${esc(r.articleCode || '')}" placeholder="Code" title="Article Code" />
                   <span class="item-dot" style="background:${r.color || Store.getItemColor(r.item)}"></span>
                   ${esc(r.item)}
                 </span>
@@ -1346,6 +1772,7 @@
         if (!existing) return;
         Store.upsertRate({
           ...existing,
+          articleCode: card.querySelector('[data-field="articleCode"]').value.trim(),
           price1kg: Number(card.querySelector('[data-field="price1kg"]').value) || 0,
           priceHalf: Number(card.querySelector('[data-field="priceHalf"]').value) || 0,
           priceQuarter: Number(card.querySelector('[data-field="priceQuarter"]').value) || 0
@@ -1366,9 +1793,15 @@
   function openAddRateModal() {
     const html = `
       <form id="rate-form">
-        <div class="form-group">
-          <label class="form-label" for="rf-item">Item Name</label>
-          <input type="text" id="rf-item" class="form-control" required placeholder="e.g. Coffee, Mixture" />
+        <div class="form-grid" style="margin-bottom:12px;">
+          <div class="form-group">
+            <label class="form-label" for="rf-code">Article Code</label>
+            <input type="text" inputmode="numeric" id="rf-code" class="form-control num" placeholder="e.g. 104" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="rf-item">Item Name</label>
+            <input type="text" id="rf-item" class="form-control" required placeholder="e.g. Coffee, Mixture" />
+          </div>
         </div>
         <div class="form-grid" style="margin-bottom:12px;">
           <div class="form-group">
@@ -1405,6 +1838,7 @@
       body.querySelector('#rate-form').addEventListener('submit', (e) => {
         e.preventDefault();
         Store.upsertRate({
+          articleCode: body.querySelector('#rf-code').value.trim(),
           item: body.querySelector('#rf-item').value,
           price1kg: Number(body.querySelector('#rf-1kg').value) || 0,
           priceHalf: Number(body.querySelector('#rf-half').value) || 0,
@@ -1835,6 +2269,7 @@
   function renderCurrentTab() {
     updateNavBadges();
     if (ui.activeTab === 'dashboard') renderDashboard();
+    else if (ui.activeTab === 'billing') renderBilling();
     else if (ui.activeTab === 'sales') renderSales();
     else if (ui.activeTab === 'purchases') renderPurchases();
     else if (ui.activeTab === 'rates') renderRates();
