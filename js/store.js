@@ -327,6 +327,65 @@
     };
   }
 
+  const DEFAULT_ARTICLE_CODES = {
+    tea: '101',
+    varikee: '102',
+    biscuit: '103'
+  };
+
+  function getArticleCodeForItem(itemName) {
+    const norm = normalizeItemName(itemName).toLowerCase();
+    if (state && Array.isArray(state.rates)) {
+      const found = state.rates.find((r) => r.item.toLowerCase() === norm);
+      if (found && found.articleCode) return String(found.articleCode).trim();
+    }
+    return DEFAULT_ARTICLE_CODES[norm] || '';
+  }
+
+  function findRateByArticleCode(code) {
+    const clean = String(code || '').trim();
+    if (!clean || !state || !Array.isArray(state.rates)) return null;
+    return state.rates.find((r) => String(r.articleCode || '').trim() === clean) || null;
+  }
+
+  function ensureArticleCodes(target) {
+    if (!target) return;
+    if (Array.isArray(target.rates)) {
+      target.rates.forEach((r) => {
+        if (!r.articleCode || String(r.articleCode).trim() === '') {
+          const norm = normalizeItemName(r.item).toLowerCase();
+          if (DEFAULT_ARTICLE_CODES[norm]) r.articleCode = DEFAULT_ARTICLE_CODES[norm];
+        }
+      });
+      // Keep billing/rates order tidy: 101 Tea, 102 Varikee, 103 Biscuit, then custom codes
+      target.rates.sort((a, b) => {
+        const ca = Number(a.articleCode) || 9999;
+        const cb = Number(b.articleCode) || 9999;
+        if (ca !== cb) return ca - cb;
+        return a.item.localeCompare(b.item);
+      });
+    }
+    if (Array.isArray(target.sales)) {
+      target.sales.forEach((s) => {
+        if (!s.articleCode) {
+          const norm = normalizeItemName(s.item).toLowerCase();
+          const match = (target.rates || []).find((r) => r.item.toLowerCase() === norm);
+          s.articleCode = (match && match.articleCode) || DEFAULT_ARTICLE_CODES[norm] || '';
+        }
+      });
+    }
+  }
+
+  function getNextBillNo() {
+    let maxNum = 0;
+    (state && state.sales ? state.sales : []).forEach((s) => {
+      if (!s.billNo) return;
+      const m = String(s.billNo).match(/(\d+)$/);
+      if (m) maxNum = Math.max(maxNum, Number(m[1]));
+    });
+    return `CL-${String(maxNum + 1).padStart(3, '0')}`;
+  }
+
   /* Persistence */
   function loadState() {
     try {
@@ -338,6 +397,7 @@
           if (!Array.isArray(state.partners) || state.partners.length < 2) {
             state.partners = ['Vijiyan', 'Gokul'];
           }
+          ensureArticleCodes(state);
           return state;
         }
       }
@@ -345,6 +405,7 @@
       console.warn('Could not read localStorage, falling back to seed data.', err);
     }
     state = global.CrateSeed.createSeedData();
+    ensureArticleCodes(state);
     saveState(false);
     return state;
   }
@@ -381,11 +442,14 @@
   /* CRUD Operations */
   function upsertSale(payload) {
     takeSnapshot();
+    const normItem = normalizeItemName(payload.item);
     const record = {
       id: payload.id || uid('sale'),
+      billNo: payload.billNo ? String(payload.billNo).trim() : '',
+      articleCode: payload.articleCode ? String(payload.articleCode).trim() : getArticleCodeForItem(normItem),
       date: payload.date || todayISO(),
       customer: String(payload.customer || '').trim(),
-      item: normalizeItemName(payload.item),
+      item: normItem,
       packSize: Number(payload.packSize) > 0 ? Number(payload.packSize) : Number(payload.qtyKg) || 1,
       packs: Number(payload.packs) > 0 ? Number(payload.packs) : 1,
       qtyKg: round2(Number(payload.qtyKg) || (Number(payload.packSize) || 1) * (Number(payload.packs) || 1)),
@@ -394,10 +458,139 @@
       paymentMode: String(payload.paymentMode || '').trim()
     };
     const idx = state.sales.findIndex((s) => s.id === record.id);
-    if (idx >= 0) state.sales[idx] = record;
+    if (idx >= 0) state.sales[idx] = { ...state.sales[idx], ...record };
     else state.sales.push(record);
     saveState(true);
     return record;
+  }
+
+  function saveBill(payload) {
+    const items = Array.isArray(payload.items) ? payload.items.filter((it) => it && it.item) : [];
+    if (items.length === 0) throw new Error('Add at least one item to the bill.');
+
+    takeSnapshot();
+    const billNo = String(payload.billNo || getNextBillNo()).trim();
+    const date = payload.date || todayISO();
+    const customer = String(payload.customer || 'Walk-in').trim() || 'Walk-in';
+    const paymentDate = String(payload.paymentDate || '').trim();
+    const paymentMode = paymentDate ? (String(payload.paymentMode || 'Gpay').trim() || 'Gpay') : '';
+    const subtotal = round2(items.reduce((sum, it) => sum + numOrZero(it.rate) * Math.max(1, Number(it.packs) || 1), 0));
+    const discount = Math.min(subtotal, Math.max(0, round2(numOrZero(payload.discount))));
+    const grandTotal = round2(subtotal - discount);
+
+    let remainingDiscount = discount;
+    const savedLines = items.map((it, idx) => {
+      const packs = Math.max(1, Number(it.packs) || 1);
+      const packSize = Number(it.packSize) > 0 ? Number(it.packSize) : 1;
+      const unitRate = round2(numOrZero(it.rate));
+      const lineGross = round2(unitRate * packs);
+      let lineDisc = 0;
+      if (discount > 0 && subtotal > 0) {
+        if (idx === items.length - 1) lineDisc = round2(remainingDiscount);
+        else lineDisc = round2((lineGross / subtotal) * discount);
+        remainingDiscount = round2(remainingDiscount - lineDisc);
+      }
+      const netLineAmt = Math.max(0, round2(lineGross - lineDisc));
+      const effectiveRate = round2(netLineAmt / packs);
+      const normItem = normalizeItemName(it.item);
+
+      const rec = {
+        id: uid('sale'),
+        billNo,
+        articleCode: it.articleCode ? String(it.articleCode).trim() : getArticleCodeForItem(normItem),
+        date,
+        customer,
+        item: normItem,
+        packSize,
+        packs,
+        qtyKg: round2(packSize * packs),
+        unitRate,
+        rate: effectiveRate,
+        billSubtotal: subtotal,
+        billDiscount: discount,
+        billGrandTotal: grandTotal,
+        paymentDate,
+        paymentMode
+      };
+      state.sales.push(rec);
+      return rec;
+    });
+
+    saveState(true);
+    return {
+      billNo,
+      date,
+      customer,
+      paymentDate,
+      paymentMode,
+      status: paymentDate ? 'Paid' : 'Pending',
+      subtotal,
+      discount,
+      grandTotal,
+      lines: savedLines
+    };
+  }
+
+  function getBillsGrouped() {
+    const map = new Map();
+    state.sales.forEach((s) => {
+      if (!s.billNo) return;
+      if (!map.has(s.billNo)) {
+        map.set(s.billNo, {
+          billNo: s.billNo,
+          date: s.date,
+          customer: s.customer,
+          paymentDate: s.paymentDate || '',
+          paymentMode: s.paymentMode || '',
+          status: s.paymentDate ? 'Paid' : 'Pending',
+          subtotal: 0,
+          discount: numOrZero(s.billDiscount),
+          grandTotal: 0,
+          lines: []
+        });
+      }
+      const bill = map.get(s.billNo);
+      const d = computeSaleDerived(s);
+      bill.lines.push(s);
+      const gross = s.unitRate !== undefined ? round2(numOrZero(s.unitRate) * d.packs) : d.amount;
+      bill.subtotal = round2(bill.subtotal + gross);
+      bill.grandTotal = round2(bill.grandTotal + d.amount);
+      if (!s.paymentDate) bill.status = 'Pending';
+    });
+    return Array.from(map.values()).sort((a, b) => {
+      const cmp = (b.date || '').localeCompare(a.date || '');
+      if (cmp !== 0) return cmp;
+      return b.billNo.localeCompare(a.billNo, undefined, { numeric: true });
+    });
+  }
+
+  function buildBillWhatsAppText(bill) {
+    const lines = [
+      `🧾 *Crate Ledger — Bill Receipt*`,
+      `Bill No: *${bill.billNo}*  |  Date: ${formatDateDisplay(bill.date)}`,
+      `Customer: *${bill.customer}*`,
+      `────────────────────`
+    ];
+    bill.lines.forEach((s) => {
+      const d = computeSaleDerived(s);
+      const code = s.articleCode ? `[${s.articleCode}] ` : '';
+      const unitRate = s.unitRate !== undefined ? numOrZero(s.unitRate) : d.rate;
+      const lineGross = round2(unitRate * d.packs);
+      lines.push(`${code}${s.item} · ${formatPackLabel(d.packSize)} × ${d.packs} @ ${formatINR(unitRate)} = *${formatINR(lineGross)}*`);
+    });
+    lines.push(`────────────────────`);
+    if (bill.discount > 0) {
+      lines.push(`Subtotal: ${formatINR(bill.subtotal)}`);
+      lines.push(`Discount: -${formatINR(bill.discount)}`);
+    }
+    lines.push(`*GRAND TOTAL: ${formatINR(bill.grandTotal)}*`);
+    lines.push(
+      bill.status === 'Paid'
+        ? `Status: ✅ PAID (${bill.paymentMode || 'Paid'}${bill.paymentDate ? ` on ${formatDateShort(bill.paymentDate)}` : ''})`
+        : `Status: ⏳ PENDING`
+    );
+    lines.push('', `Thank you for your business!`);
+    return lines.join('\n');
   }
 
   function markSalePaid(id, paymentMode = 'Gpay', paymentDate = todayISO()) {
@@ -447,6 +640,7 @@
     const item = normalizeItemName(payload.item);
     const record = {
       id: payload.id || uid('rate'),
+      articleCode: payload.articleCode !== undefined ? String(payload.articleCode).trim() : getArticleCodeForItem(item),
       item,
       price1kg: round2(numOrZero(payload.price1kg)),
       priceHalf: round2(numOrZero(payload.priceHalf)),
@@ -458,6 +652,12 @@
     );
     if (idx >= 0) state.rates[idx] = { ...state.rates[idx], ...record, id: state.rates[idx].id };
     else state.rates.push(record);
+    // Keep article codes synchronized on matching items
+    state.sales.forEach((s) => {
+      if (s.item.toLowerCase() === item.toLowerCase() && record.articleCode) {
+        s.articleCode = record.articleCode;
+      }
+    });
     saveState(true);
     return record;
   }
@@ -493,6 +693,7 @@
       purchases: newState.purchases,
       updatedAt: newState.updatedAt || new Date().toISOString()
     };
+    ensureArticleCodes(state);
     saveState(notifySync);
   }
 
@@ -553,12 +754,12 @@
   }
 
   function exportSalesCSV() {
-    const headers = ['Date', 'Customer Name', 'Sold Item', 'Pack Size (KG)', 'Packs', 'QTY (KG)', 'Rate (INR)', 'Amount (INR)', 'Payment Date', 'Payment Mode', 'Status'];
+    const headers = ['Bill No', 'Date', 'Customer Name', 'Article Code', 'Sold Item', 'Pack Size (KG)', 'Packs', 'QTY (KG)', 'Rate (INR)', 'Amount (INR)', 'Payment Date', 'Payment Mode', 'Status'];
     const lines = [headers.map(escapeCSV).join(',')];
     state.sales.forEach((s) => {
       const d = computeSaleDerived(s);
       lines.push([
-        s.date, s.customer, s.item, d.packSize, d.packs, d.qtyKg, d.rate, d.amount, s.paymentDate || '', s.paymentMode || '', d.status
+        s.billNo || '', s.date, s.customer, s.articleCode || getArticleCodeForItem(s.item), s.item, d.packSize, d.packs, d.qtyKg, d.rate, d.amount, s.paymentDate || '', s.paymentMode || '', d.status
       ].map(escapeCSV).join(','));
     });
     return '\uFEFF' + lines.join('\r\n');
@@ -583,10 +784,10 @@
   }
 
   function exportRatesCSV() {
-    const headers = ['Item', '1KG', '1/2 KG', '1/4 KG'];
+    const headers = ['Article Code', 'Item', '1KG', '1/2 KG', '1/4 KG'];
     const lines = [headers.map(escapeCSV).join(',')];
     state.rates.forEach((r) => {
-      lines.push([r.item, r.price1kg, r.priceHalf, r.priceQuarter].map(escapeCSV).join(','));
+      lines.push([r.articleCode || '', r.item, r.price1kg, r.priceHalf, r.priceQuarter].map(escapeCSV).join(','));
     });
     return '\uFEFF' + lines.join('\r\n');
   }
@@ -784,12 +985,18 @@
     todayISO,
     getItemColor,
     normalizeItemName,
+    getArticleCodeForItem,
+    findRateByArticleCode,
+    getNextBillNo,
     getSuggestedRate,
     computeSaleDerived,
     computePurchaseDerived,
     computeDashboardMetrics,
     getUniqueCustomers,
     upsertSale,
+    saveBill,
+    getBillsGrouped,
+    buildBillWhatsAppText,
     markSalePaid,
     deleteSale,
     upsertPurchase,
