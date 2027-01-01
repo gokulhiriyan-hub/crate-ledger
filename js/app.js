@@ -17,6 +17,7 @@
     billDate: '',
     billDiscount: '',
     billPayStatus: 'Gpay', // 'pending' | 'Gpay' | 'Cash' | 'UPI'
+    collectPeriod: 'day', // 'day' | 'week' | 'month'
     deferredInstallPrompt: null,
     activeModal: null,
     importMode: null
@@ -242,10 +243,102 @@
     `;
   }
 
+  function openUpiQrModal(opts = {}) {
+    const QR = window.CrateQR;
+    const { upiId, upiName } = Store.getUpiConfig();
+    let curAmount = Number(opts.amount) > 0 ? Store.round2(opts.amount) : '';
+    const note = opts.note || (opts.billNo ? `Bill ${opts.billNo}` : '');
+
+    const html = `
+      <div class="upi-qr-panel">
+        <div style="font-size:15px;font-weight:800;color:var(--primary);">${esc(upiName)}</div>
+        <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px;">Scan with GPay, PhonePe, Paytm, or any UPI App</div>
+        <div class="upi-qr-svg" id="upi-qr-container"></div>
+        <div class="upi-id-pill">
+          <span>${esc(upiId)}</span>
+        </div>
+        ${note ? `<div style="font-size:11.5px;color:var(--ink-muted);margin-top:5px;">Note: ${esc(note)}</div>` : ''}
+      </div>
+
+      <div class="form-group">
+        <label class="form-label" for="upi-amt-input">Amount (₹) — optional</label>
+        <input type="number" step="any" min="0" id="upi-amt-input" class="form-control num" placeholder="Leave blank for any amount" value="${esc(curAmount)}" />
+      </div>
+
+      <div class="btn-grid" style="margin-bottom:8px;">
+        <button type="button" class="btn btn-secondary btn-sm" id="upi-copy-id">Copy UPI ID</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="upi-dl-png">Save / Share QR</button>
+      </div>
+      <a href="#" id="upi-open-app" class="btn btn-primary btn-block" style="text-decoration:none;">Open UPI Payment App</a>
+    `;
+
+    openModal('UPI Payment QR Code', html, (body) => {
+      const container = body.querySelector('#upi-qr-container');
+      const amtInput = body.querySelector('#upi-amt-input');
+      const openLink = body.querySelector('#upi-open-app');
+
+      function refreshQR() {
+        const amt = Number(amtInput.value) > 0 ? Number(amtInput.value) : 0;
+        const uri = Store.buildUpiUri({ amount: amt, note });
+        container.innerHTML = QR ? QR.renderSVG(uri, 210, 4) : `<p>${esc(uri)}</p>`;
+        openLink.href = uri;
+      }
+
+      amtInput.addEventListener('input', refreshQR);
+      refreshQR();
+
+      body.querySelector('#upi-copy-id').addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(upiId);
+        } catch (e) {
+          const ta = document.createElement('textarea');
+          ta.value = upiId;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        showToast(`Copied UPI ID: ${upiId}`, { type: 'success' });
+      });
+
+      body.querySelector('#upi-dl-png').addEventListener('click', async () => {
+        if (!QR) return;
+        const amt = Number(amtInput.value) > 0 ? Number(amtInput.value) : 0;
+        const uri = Store.buildUpiUri({ amount: amt, note });
+        const amtLabel = amt > 0 ? Store.formatINR(amt) : '';
+        const dataUrl = QR.renderCanvasDataUrl(uri, upiName, upiId, amtLabel);
+        const fileName = `crate-ledger-upi-qr${amt > 0 ? `-${amt}` : ''}.png`;
+        try {
+          if (navigator.share && navigator.canShare) {
+            const res = await fetch(dataUrl);
+            const blob = await res.blob();
+            const file = new File([blob], fileName, { type: 'image/png' });
+            if (navigator.canShare({ files: [file] })) {
+              await navigator.share({ title: 'Crate Ledger UPI QR', text: `Pay ${amtLabel || ''} to ${upiId}`, files: [file] });
+              return;
+            }
+          }
+        } catch (e) {}
+        const a = document.createElement('a');
+        a.href = dataUrl;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        showToast('UPI QR image saved!', { type: 'success' });
+      });
+    });
+  }
+
   function renderDashboard() {
     const el = document.getElementById('view-dashboard');
     const state = Store.getState();
     const m = Store.computeDashboardMetrics();
+    const cs = Store.computeCollectionSummary();
+    const activeCol = cs[ui.collectPeriod] || cs.day;
+    const modeEntries = Object.entries(activeCol.byMode);
     const [pA, pB] = state.partners;
 
     const totalForBar = Math.max(m.totalPurchaseCost, m.recordedPartnerTotal, 1);
@@ -311,17 +404,62 @@
 
       <div class="quick-actions">
         <button type="button" class="quick-btn" data-action="quick-add-sale">
-          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="#164E3D" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#164E3D" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
           <span>New Sale</span>
         </button>
         <button type="button" class="quick-btn" data-action="quick-add-purchase">
-          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="#C27803" stroke-width="2.2" stroke-linecap="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
-          <span>New Purchase</span>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#C27803" stroke-width="2.2" stroke-linecap="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+          <span>Purchase</span>
+        </button>
+        <button type="button" class="quick-btn" data-action="open-upi-qr" style="background:var(--primary-soft);border-color:#BFE0D2;color:var(--primary);">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M17 20h3v-3M14 20h.01"/></svg>
+          <span>UPI QR</span>
         </button>
         <button type="button" class="quick-btn whatsapp" data-action="open-whatsapp">
-          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
           <span>WhatsApp</span>
         </button>
+      </div>
+
+      <!-- Collection Summary: Day / Week / Month -->
+      <div class="card">
+        <div class="card-header" style="margin-bottom:9px;">
+          <div>
+            <h2 class="card-title">Collection Summary</h2>
+            <p class="card-subtitle">Collected payments — Day, Week &amp; Month</p>
+          </div>
+          <button type="button" class="btn btn-whatsapp btn-sm" data-action="share-collection-wa">Share</button>
+        </div>
+
+        <div class="collect-tabs" role="tablist" aria-label="Collection period">
+          ${[cs.day, cs.week, cs.month].map((b) => `
+            <button type="button" class="collect-tile ${ui.collectPeriod === b.key ? 'active' : ''}" data-collect-period="${b.key}">
+              <div class="collect-tile-label">${b.key === 'day' ? 'Today' : b.key === 'week' ? 'Week' : 'Month'}</div>
+              <div class="collect-tile-val">${Store.formatINR(b.collected)}</div>
+              <div class="collect-tile-sub">${b.paidCount} paid</div>
+            </button>
+          `).join('')}
+        </div>
+
+        <div class="collect-detail">
+          <div class="collect-detail-row">
+            <span>${esc(activeCol.label)} (${esc(activeCol.rangeLabel)})</span>
+            <strong style="color:var(--success);">Collected ${Store.formatINR(activeCol.collected)}</strong>
+          </div>
+          <div class="collect-detail-row">
+            <span>Total Sales (${activeCol.orderCount} orders)</span>
+            <strong>${Store.formatINR(activeCol.salesTotal)}</strong>
+          </div>
+          <div class="collect-detail-row">
+            <span>Pending Due (${activeCol.pendingCount} orders)</span>
+            <strong style="color:${activeCol.pending > 0 ? '#9A5B00' : 'var(--ink)'};">${Store.formatINR(activeCol.pending)}</strong>
+          </div>
+          <div class="collect-modes">
+            ${modeEntries.length > 0
+              ? modeEntries.map(([mode, val]) => `<span class="badge paid">${esc(mode)}: ${Store.formatINR(val)}</span>`).join('')
+              : `<span class="badge neutral">No payments recorded in this period</span>`}
+          </div>
+        </div>
       </div>
 
       <!-- Partner Share Reconciliation -->
@@ -439,6 +577,13 @@
       </div>
     `;
 
+    el.querySelectorAll('[data-collect-period]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.collectPeriod = btn.dataset.collectPeriod;
+        renderDashboard();
+      });
+    });
+
     el.querySelectorAll('[data-action]').forEach((node) => {
       node.addEventListener('click', () => {
         const act = node.dataset.action;
@@ -448,7 +593,12 @@
         if (act === 'go-incomplete-purchases') { ui.purchasesFilter = 'incomplete'; switchTab('purchases'); }
         if (act === 'quick-add-sale') openSaleModal();
         if (act === 'quick-add-purchase') openPurchaseModal();
+        if (act === 'open-upi-qr') openUpiQrModal();
         if (act === 'open-whatsapp') openWhatsAppModal();
+        if (act === 'share-collection-wa') {
+          const text = Store.buildCollectionWhatsAppText(ui.collectPeriod);
+          window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+        }
       });
     });
   }
@@ -481,6 +631,9 @@
 
   function openBillReceiptModal(bill) {
     const waText = Store.buildBillWhatsAppText(bill);
+    const { upiId } = Store.getUpiConfig();
+    const upiUri = Store.buildUpiUri({ amount: bill.grandTotal, note: `Bill ${bill.billNo}` });
+    const qrSvg = window.CrateQR ? window.CrateQR.renderSVG(upiUri, 150, 3) : '';
     const html = `
       <div class="receipt-box" id="printable-receipt">
         <div class="receipt-head">
@@ -521,7 +674,12 @@
           <div class="receipt-total-row"><span>Discount</span><span class="num">-${Store.formatINR(bill.discount)}</span></div>
         ` : ''}
         <div class="receipt-total-row receipt-grand"><span>TOTAL</span><span class="num">${Store.formatINR(bill.grandTotal)}</span></div>
-        <p style="text-align:center;font-size:10.5px;color:#55615B;margin:10px 0 0;">Thank you for your business!</p>
+        <div class="receipt-qr">
+          <div style="font-size:10.5px;font-weight:700;">Scan to Pay ${Store.formatINR(bill.grandTotal)} (UPI)</div>
+          ${qrSvg}
+          <div style="font-size:10.5px;color:#4D5B55;">${esc(upiId)}</div>
+        </div>
+        <p style="text-align:center;font-size:10.5px;color:#55615B;margin:8px 0 0;">Thank you for your business!</p>
       </div>
 
       <div class="form-actions">
@@ -577,7 +735,21 @@
             <h2 class="card-title">Quick Billing (POS)</h2>
             <p class="card-subtitle">Enter Article Code (${state.rates.filter((r) => r.articleCode).map((r) => `${esc(r.articleCode)} ${esc(r.item)}`).join(' · ')})</p>
           </div>
-          <span class="badge paid">${esc(nextBillNo)}</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="btn btn-secondary btn-sm" id="billing-top-qr">UPI QR</button>
+            <span class="badge paid">${esc(nextBillNo)}</span>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-bottom:9px;">
+          <label class="form-label" for="bill-customer-top">
+            <span>Customer Name</span>
+            <span style="font-weight:500;color:var(--ink-muted);">blank = Walk-in</span>
+          </label>
+          <input type="text" id="bill-customer-top" class="form-control" list="bill-cust-list-top" placeholder="Enter customer name" value="${esc(ui.billCustomer)}" />
+          <datalist id="bill-cust-list-top">
+            ${customers.map((c) => `<option value="${esc(c)}"></option>`).join('')}
+          </datalist>
         </div>
 
         <form id="pos-code-form" class="pos-code-bar">
@@ -682,14 +854,18 @@
           </div>
 
           <div class="computed-box">
+            <div class="computed-row"><span>Customer</span><strong>${esc(ui.billCustomer.trim() || 'Walk-in')}</strong></div>
             <div class="computed-row"><span>Subtotal</span><strong id="bill-sub-val">${Store.formatINR(subtotal)}</strong></div>
             ${discount > 0 ? `<div class="computed-row"><span>Discount</span><strong style="color:var(--danger);">-${Store.formatINR(discount)}</strong></div>` : ''}
             <div class="computed-row computed-total"><span>Grand Total</span><strong id="bill-grand-val">${Store.formatINR(grandTotal)}</strong></div>
           </div>
 
-          <button type="button" class="btn btn-primary btn-block" id="bill-save-btn" style="min-height:46px;font-size:15px;">
-            Generate Bill &amp; Save (${Store.formatINR(grandTotal)})
-          </button>
+          <div class="form-actions" style="margin-top:0;">
+            <button type="button" class="btn btn-secondary" id="bill-show-qr">UPI QR</button>
+            <button type="button" class="btn btn-primary" id="bill-save-btn" style="flex:1.6;min-height:46px;font-size:14.5px;">
+              Generate Bill (${Store.formatINR(grandTotal)})
+            </button>
+          </div>
         `}
       </div>
 
@@ -727,6 +903,24 @@
         </div>
       ` : ''}
     `;
+
+    // Bind top customer name & UPI QR
+    const topCust = el.querySelector('#bill-customer-top');
+    if (topCust) {
+      topCust.addEventListener('input', (e) => {
+        ui.billCustomer = e.target.value;
+        const mirror = el.querySelector('#bill-customer');
+        if (mirror && mirror !== e.target) mirror.value = ui.billCustomer;
+      });
+    }
+    const topQrBtn = el.querySelector('#billing-top-qr');
+    if (topQrBtn) {
+      topQrBtn.addEventListener('click', () => openUpiQrModal({ amount: grandTotal > 0 ? grandTotal : 0, billNo: grandTotal > 0 ? nextBillNo : '' }));
+    }
+    const cartQrBtn = el.querySelector('#bill-show-qr');
+    if (cartQrBtn) {
+      cartQrBtn.addEventListener('click', () => openUpiQrModal({ amount: grandTotal, billNo: nextBillNo }));
+    }
 
     // Bind quick article code input
     const codeInp = el.querySelector('#pos-code-input');
@@ -888,7 +1082,23 @@
 
     const filteredTotal = filtered.reduce((sum, x) => sum + x.d.amount, 0);
 
+    const cs = Store.computeCollectionSummary();
     el.innerHTML = `
+      <div class="summary-strip" style="margin-bottom:8px;">
+        <div class="strip-tile">
+          <div class="strip-label">Today Paid</div>
+          <div class="strip-val good num">${Store.formatINR(cs.day.collected)}</div>
+        </div>
+        <div class="strip-tile">
+          <div class="strip-label">Week Paid</div>
+          <div class="strip-val good num">${Store.formatINR(cs.week.collected)}</div>
+        </div>
+        <div class="strip-tile">
+          <div class="strip-label">Month Paid</div>
+          <div class="strip-val good num">${Store.formatINR(cs.month.collected)}</div>
+        </div>
+      </div>
+
       <div class="summary-strip">
         <div class="strip-tile">
           <div class="strip-label">Total Sales</div>
@@ -2045,6 +2255,25 @@
       </div>
 
       <div class="settings-section">
+        <h3>UPI Payment QR</h3>
+        <p>Used in Billing, Receipts, and WhatsApp summaries for instant scan-to-pay.</p>
+        <div class="form-grid" style="margin-bottom:8px;">
+          <div class="form-group">
+            <label class="form-label" for="upi-cfg-id">UPI ID</label>
+            <input type="text" id="upi-cfg-id" class="form-control" value="${esc(Store.getUpiConfig().upiId)}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="upi-cfg-name">Payee Name</label>
+            <input type="text" id="upi-cfg-name" class="form-control" value="${esc(Store.getUpiConfig().upiName)}" />
+          </div>
+        </div>
+        <div class="btn-grid">
+          <button type="button" class="btn btn-primary btn-sm" id="save-upi-cfg">Save UPI ID</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="preview-upi-qr">Show QR Code</button>
+        </div>
+      </div>
+
+      <div class="settings-section">
         <h3>Partner Names</h3>
         <div class="form-grid" style="margin-bottom:8px;">
           <div class="form-group">
@@ -2227,6 +2456,22 @@
       if (copyGS) copyGS.addEventListener('click', () => copyTextSafe(Sync.APPS_SCRIPT_CODE, 'Apps Script copied!'));
       const copySQL = body.querySelector('#copy-sb-sql');
       if (copySQL) copySQL.addEventListener('click', () => copyTextSafe(Sync.SUPABASE_SQL, 'SQL schema copied!'));
+
+      body.querySelector('#save-upi-cfg').addEventListener('click', () => {
+        Store.updateUpiConfig(
+          body.querySelector('#upi-cfg-id').value,
+          body.querySelector('#upi-cfg-name').value
+        );
+        showToast('UPI ID updated!', { type: 'success' });
+      });
+      body.querySelector('#preview-upi-qr').addEventListener('click', () => {
+        Store.updateUpiConfig(
+          body.querySelector('#upi-cfg-id').value,
+          body.querySelector('#upi-cfg-name').value
+        );
+        closeModal();
+        openUpiQrModal();
+      });
 
       body.querySelector('#save-partners').addEventListener('click', () => {
         Store.updatePartners(
