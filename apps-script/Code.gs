@@ -40,12 +40,15 @@ function doPost(e) {
     );
     writeTab(
       'PURCHASE_LIVE',
-      ['Date', 'Item', 'Amount Paid', 'QTY KG', 'Mode', 'Transport', partners[0], partners[1]],
+      ['Date', 'Item', 'Amount Paid', 'QTY KG', 'Mode', 'Transport', 'Expenses', 'Other Charges', partners[0], partners[1], 'Remarks'],
       (payload.purchases || []).map((p) => [
         p.date, p.item, p.amountPaid, p.qtyKg, p.paymentMode,
         p.transportCharges == null ? '' : p.transportCharges,
+        p.expenses == null ? 0 : p.expenses,
+        p.otherCharges == null ? 0 : p.otherCharges,
         p.partnerA == null ? '' : p.partnerA,
-        p.partnerB == null ? '' : p.partnerB
+        p.partnerB == null ? '' : p.partnerB,
+        p.remarks || ''
       ])
     );
     writeTab(
