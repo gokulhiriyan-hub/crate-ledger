@@ -30,8 +30,8 @@ function doPost(e) {
     // Optional human-readable mirror tabs
     writeTab('SALES_LIVE', ['Date','Customer Name','Sold Item','Pack KG','Packs','QTY KG','Rate','Payment Date','Payment Mode'],
       (payload.sales || []).map(s => [s.date, s.customer, s.item, s.packSize, s.packs, s.qtyKg, s.rate, s.paymentDate, s.paymentMode]));
-    writeTab('PURCHASE_LIVE', ['Date','Item','Amount Paid','QTY KG','Mode','Transport', (payload.partners||['Vijiyan','Gokul'])[0], (payload.partners||['Vijiyan','Gokul'])[1]],
-      (payload.purchases || []).map(p => [p.date, p.item, p.amountPaid, p.qtyKg, p.paymentMode, p.transportCharges ?? '', p.partnerA ?? '', p.partnerB ?? '']));
+    writeTab('PURCHASE_LIVE', ['Date','Item','Amount Paid','QTY KG','Mode','Transport','Expenses','Other Charges', (payload.partners||['Vijiyan','Gokul'])[0], (payload.partners||['Vijiyan','Gokul'])[1], 'Remarks'],
+      (payload.purchases || []).map(p => [p.date, p.item, p.amountPaid, p.qtyKg, p.paymentMode, p.transportCharges ?? '', p.expenses ?? 0, p.otherCharges ?? 0, p.partnerA ?? '', p.partnerB ?? '', p.remarks ?? '']));
     writeTab('PRICE_LIVE', ['Item','1KG','1/2 KG','1/4 KG'],
       (payload.rates || []).map(r => [r.item, r.price1kg, r.priceHalf, r.priceQuarter]));
 
