@@ -7,7 +7,7 @@
       schemaVersion: SEED_VERSION,
       partners: ['Vijiyan', 'Gokul'],
       upiId: 'vijayan.157-2@okhdfcbank',
-      upiName: 'Crate Ledger',
+      upiName: 'VG Sellers',
       rates: [
         { id: 'rate-tea', articleCode: '101', item: 'Tea', price1kg: 380, priceHalf: 190, priceQuarter: 95, color: '#164E3D' },
         { id: 'rate-varikee', articleCode: '102', item: 'Varikee', price1kg: 280, priceHalf: 140, priceQuarter: 70, color: '#C27803' },
