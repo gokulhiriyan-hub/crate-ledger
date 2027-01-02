@@ -175,7 +175,7 @@
     }
 
     // Combo / Bundle Ideas (checked before general ad/offer keywords so "combo offer" hits here)
-    if (/combo|bundle|காம்போ|தொகுப்பு|pack|பேக்|biscuit|பிஸ்கட்/.test(q)) {
+    if (/combo|bundle|காம்போ|தொகுப்பு|pack|பேக்/.test(q)) {
       const tea = state.rates.find((r) => r.item.toLowerCase() === 'tea');
       const varikee = state.rates.find((r) => r.item.toLowerCase() === 'varikee');
       const biscuit = state.rates.find((r) => r.item.toLowerCase() === 'biscuit');
