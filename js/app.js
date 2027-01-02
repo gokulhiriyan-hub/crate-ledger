@@ -335,38 +335,110 @@
   function openTamilAiModal(initialPrompt = '') {
     const AI = window.CrateAI;
     if (!AI) return;
+    const cfg = AI.getConfig();
+    const onlineReady = AI.isOnlineAiReady();
     const insights = AI.generateLiveInsights();
-    const hasKey = Boolean(AI.getApiKey());
-    const quickPrompts = [
-      ['விற்பனை அதிகரிக்க', 'விற்பனையை அதிகரிக்க சிறந்த மார்க்கெட்டிங் உத்திகள் கொடுங்கள்'],
-      ['நிலுவை வசூல்', 'நிலுவைத் தொகை வசூல் திட்டம் & WhatsApp நினைவூட்டல் மெசேஜ்'],
-      ['WhatsApp விளம்பரம்', 'டீ, வரிகி, பிஸ்கட் WhatsApp விளம்பர மெசேஜ் எழுதுங்கள்'],
-      ['காம்போ ஆஃபர்', 'டீ, வரிகி, பிஸ்கட் காம்போ ஆஃபர் ஐடியாக்கள் கொடுங்கள்'],
-      ['ஸ்டாக் தள்ளிவிட', 'அதிகம் உள்ள வரிகி ஸ்டாக்கை வேகமாக விற்க வழிகள்'],
-      ['புதிய வாடிக்கையாளர்', 'புதிய வாடிக்கையாளர்களை ஈர்க்க மார்க்கெட்டிங் ஐடியாக்கள்']
-    ];
+
+    const promptsByLang = {
+      ta: [
+        ['விற்பனை அதிகரிக்க', 'விற்பனையை அதிகரிக்க சிறந்த மார்க்கெட்டிங் உத்திகள் கொடுங்கள்'],
+        ['நிலுவை வசூல்', 'நிலுவைத் தொகை வசூல் திட்டம் & WhatsApp நினைவூட்டல் மெசேஜ்'],
+        ['லாபம் விளக்கம்', 'எனது லாபம் மற்றும் அடக்க விலை விவரங்களை தெளிவாக சொல்லுங்கள்'],
+        ['கூட்டாளர் கணக்கு', 'கூட்டாளர் பங்கு மற்றும் செலவு கணக்கை விளக்குங்கள்'],
+        ['காம்போ ஆஃபர்', 'டீ, வரிகி, பிஸ்கட் காம்போ ஆஃபர் ஐடியாக்கள் கொடுங்கள்'],
+        ['WhatsApp விளம்பரம்', 'டீ, வரிகி, பிஸ்கட் WhatsApp விளம்பர மெசேஜ் எழுதுங்கள்']
+      ],
+      en: [
+        ['Grow Sales', 'Give me practical ideas to improve sales this week'],
+        ['Pending Dues', 'Who has pending dues and draft a polite reminder?'],
+        ['Profit & Margin', 'Clarify my profit, landed costs, and per-kg margins'],
+        ['Partner Split', 'Explain Vijiyan vs Gokul splits and variance'],
+        ['Combo Offers', 'Suggest best combo offer packs for Tea, Varikee & Biscuit'],
+        ['WhatsApp Ad', 'Write a short WhatsApp promo ad with rates and UPI ID']
+      ],
+      tanglish: [
+        ['Sales Increase', 'Sales increase panna simple marketing ideas sollunga'],
+        ['Pending Vasool', 'Pending amount yaru kitta irukku? Reminder message kudu'],
+        ['Profit Check', 'Profit & cost per kg clear-a explain pannunga'],
+        ['Partner Split', 'Vijiyan & Gokul share balance detail sollunga'],
+        ['Combo Offer', 'Tea, Varikee, Biscuit combo offer idea kudu'],
+        ['WhatsApp Ad', 'WhatsApp status-ku super ad message ezhudhunga']
+      ]
+    };
+
+    const activeLang = cfg.language || 'ta';
+    const quickPrompts = promptsByLang[activeLang] || promptsByLang.ta;
 
     const html = `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
-        <span class="badge ${hasKey ? 'paid' : 'neutral'}">${hasKey ? '✨ Gemini Live AI + Offline' : '⚡ Offline Tamil AI Ready'}</span>
-        <span style="font-size:11.5px;color:var(--ink-muted);">Live ledger data connected</span>
+      <div class="ai-top-bar">
+        <span class="badge ${onlineReady ? 'paid' : 'neutral'}" id="ai-mode-badge">
+          ${onlineReady ? `● Online AI (${cfg.provider === 'openai' ? esc(cfg.openaiModel || 'OpenAI') : 'Gemini'})` : '⚡ Offline AI · Instant'}
+        </span>
+        <div style="display:flex;gap:5px;">
+          <button type="button" class="btn btn-ghost btn-sm" style="min-height:28px;padding:0 8px;font-size:11px;" id="ai-clear-chat-btn">Clear</button>
+          <button type="button" class="btn btn-secondary btn-sm" style="min-height:28px;padding:0 9px;font-size:11px;" id="ai-toggle-setup">${onlineReady ? 'Online AI ⚙' : 'Setup Online AI'}</button>
+        </div>
       </div>
 
-      <form id="ai-ask-form" class="pos-code-bar" style="margin-bottom:9px;">
-        <input type="text" id="ai-prompt-input" class="form-control" style="flex:1;" placeholder="தமிழ் / Tanglish-இல் கேள்வி கேளுங்கள்…" value="${esc(initialPrompt)}" />
-        <button type="submit" class="btn btn-primary" id="ai-ask-btn">கேள்</button>
-      </form>
+      <div class="seg-group" id="ai-lang-group" style="margin-bottom:9px;">
+        <button type="button" class="seg-btn ${activeLang === 'ta' ? 'active' : ''}" data-ai-lang="ta" style="min-height:32px;font-size:12px;">தமிழ்</button>
+        <button type="button" class="seg-btn ${activeLang === 'en' ? 'active' : ''}" data-ai-lang="en" style="min-height:32px;font-size:12px;">English</button>
+        <button type="button" class="seg-btn ${activeLang === 'tanglish' ? 'active' : ''}" data-ai-lang="tanglish" style="min-height:32px;font-size:12px;">Tanglish</button>
+      </div>
 
-      <div class="ai-chip-grid">
+      <!-- Online AI Provider Setup Drawer -->
+      <div class="settings-section" id="ai-online-setup" style="margin-bottom:10px;background:#F4FBF7;border-color:#BFE0D2;" hidden>
+        <h3 style="margin-bottom:4px;">Online AI Setup (Multi-Turn Chat)</h3>
+        <p style="margin-bottom:8px;font-size:12px;">Connect a free <strong>Google Gemini</strong> key (<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--primary);font-weight:700;">aistudio.google.com/apikey</a>) or any OpenAI-compatible API. Stored <strong>only on this device</strong>.</p>
+
+        <div class="seg-group" id="ai-prov-group" style="margin-bottom:8px;">
+          <button type="button" class="seg-btn ${cfg.provider !== 'openai' ? 'active' : ''}" data-ai-prov="gemini" style="min-height:34px;font-size:12px;">Google Gemini</button>
+          <button type="button" class="seg-btn ${cfg.provider === 'openai' ? 'active' : ''}" data-ai-prov="openai" style="min-height:34px;font-size:12px;">OpenAI / Compatible</button>
+        </div>
+
+        <div class="form-group" style="margin-bottom:8px;">
+          <label class="form-label" for="ai-api-key">API Key</label>
+          <input type="password" id="ai-api-key" class="form-control" placeholder="${cfg.provider === 'openai' ? 'sk-...' : 'AIza...'}" value="${esc(cfg.apiKey)}" />
+        </div>
+
+        <div id="ai-openai-extras" ${cfg.provider === 'openai' ? '' : 'hidden'}>
+          <div class="form-grid" style="margin-bottom:8px;">
+            <div class="form-group">
+              <label class="form-label" for="ai-oai-url">Endpoint URL</label>
+              <input type="url" id="ai-oai-url" class="form-control" style="font-size:12px;" value="${esc(cfg.openaiUrl)}" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="ai-oai-model">Model</label>
+              <input type="text" id="ai-oai-model" class="form-control" style="font-size:12.5px;" value="${esc(cfg.openaiModel)}" />
+            </div>
+          </div>
+        </div>
+
+        <div class="btn-grid" style="margin-bottom:6px;">
+          <button type="button" class="btn btn-primary btn-sm" id="ai-save-cfg">Save &amp; Enable</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="ai-test-cfg">Test Connection</button>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm btn-block" id="ai-use-offline">Disconnect (Offline Only)</button>
+      </div>
+
+      <!-- Quick Prompt Chips -->
+      <div class="ai-chip-grid" id="ai-chips-wrap">
         ${quickPrompts.map(([label, prompt]) => `
           <button type="button" class="ai-prompt-chip" data-ai-prompt="${esc(prompt)}">${esc(label)}</button>
         `).join('')}
       </div>
 
-      <div id="ai-answer-slot"></div>
+      <!-- Multi-turn Chat History -->
+      <div class="ai-chat-thread" id="ai-chat-thread"></div>
 
-      <div class="section-heading" style="margin-top:14px;">
-        <h3>உங்கள் கணக்கின் முக்கிய ஆலோசனைகள்</h3>
+      <!-- Sticky Input Bar -->
+      <form id="ai-ask-form" class="pos-code-bar" style="margin:8px 0 12px;">
+        <input type="text" id="ai-prompt-input" class="form-control" style="flex:1;" placeholder="${activeLang === 'en' ? 'Ask for clarification or business ideas…' : 'தமிழ் / English / Tanglish கேள்வி கேளுங்கள்…'}" value="${esc(initialPrompt)}" />
+        <button type="submit" class="btn btn-primary" id="ai-ask-btn">${activeLang === 'en' ? 'Ask' : 'கேள்'}</button>
+      </form>
+
+      <div class="section-heading" style="margin-top:8px;">
+        <h3>${activeLang === 'en' ? 'Live Ledger Insights' : 'உங்கள் கணக்கின் முக்கிய ஆலோசனைகள்'}</h3>
       </div>
       <div>
         ${insights.map((ins) => `
@@ -376,67 +448,168 @@
           </div>
         `).join('')}
       </div>
-
-      <details class="settings-section" style="margin:12px 0 0;">
-        <summary style="font-size:12.5px;font-weight:700;color:var(--primary);cursor:pointer;">Optional: Connect Live Gemini API Key</summary>
-        <p style="margin:6px 0 8px;">By default, instant Tamil AI works <strong>100% offline</strong>. For open-ended generative Tamil answers, paste your own Gemini API key (saved only on this device).</p>
-        <div class="form-group" style="margin-bottom:8px;">
-          <input type="password" id="ai-gemini-key" class="form-control" placeholder="AIza..." value="${esc(AI.getApiKey())}" />
-        </div>
-        <div class="btn-grid">
-          <button type="button" class="btn btn-primary btn-sm" id="ai-save-key">Save Key</button>
-          <button type="button" class="btn btn-secondary btn-sm" id="ai-clear-key">Use Offline Only</button>
-        </div>
-      </details>
     `;
 
-    openModal('AI வியாபார & மார்க்கெட்டிங் (தமிழ்)', html, (body) => {
-      const slot = body.querySelector('#ai-answer-slot');
+    openModal('VG Sellers AI Advisor', html, (body) => {
+      const thread = body.querySelector('#ai-chat-thread');
       const input = body.querySelector('#ai-prompt-input');
       const askBtn = body.querySelector('#ai-ask-btn');
+      const setupBox = body.querySelector('#ai-online-setup');
+      const badge = body.querySelector('#ai-mode-badge');
+      let selectedProv = cfg.provider || 'gemini';
 
-      async function runPrompt(text) {
-        const clean = String(text || '').trim() || 'என் வியாபார வளர்ச்சிக்கு முழுமையான ஆலோசனை';
-        input.value = clean;
-        askBtn.disabled = true;
-        askBtn.textContent = '…';
-        slot.innerHTML = `<div class="ai-answer-box"><div class="ai-answer-text">யோசித்துக்கொண்டிருக்கிறேன்…</div></div>`;
+      function refreshBadge() {
+        const cur = AI.getConfig();
+        const ready = AI.isOnlineAiReady();
+        badge.className = `badge ${ready ? 'paid' : 'neutral'}`;
+        badge.textContent = ready
+          ? `● Online AI (${cur.provider === 'openai' ? cur.openaiModel || 'OpenAI' : 'Gemini'})`
+          : '⚡ Offline AI · Instant';
+        const toggleBtn = body.querySelector('#ai-toggle-setup');
+        if (toggleBtn) toggleBtn.textContent = ready ? 'Online AI ⚙' : 'Setup Online AI';
+      }
+
+      async function copyText(val) {
         try {
-          const ans = await AI.ask(clean);
-          slot.innerHTML = `
-            <div class="ai-answer-box">
-              <h4 class="ai-answer-title">${esc(ans.title || 'AI ஆலோசனை')}</h4>
-              ${ans.note ? `<p style="margin:0 0 6px;font-size:11.5px;color:#9A5B00;">${esc(ans.note)}</p>` : ''}
-              <div class="ai-answer-text">${esc(ans.text)}</div>
-              <div class="form-actions" style="margin-top:10px;">
-                <button type="button" class="btn btn-secondary btn-sm" id="ai-copy-ans" style="flex:1;">Copy Tamil</button>
-                <button type="button" class="btn btn-whatsapp btn-sm" id="ai-share-ans" style="flex:1.2;">WhatsApp Share</button>
+          await navigator.clipboard.writeText(val);
+        } catch (e) {
+          const ta = document.createElement('textarea');
+          ta.value = val;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        showToast('Copied!', { type: 'success' });
+      }
+
+      function renderThread(thinking = false) {
+        const history = AI.getChatHistory();
+        if (history.length === 0 && !thinking) {
+          thread.innerHTML = `<div class="ai-empty-hint">${activeLang === 'en' ? 'Tap a quick chip above or ask any question for clarification & business improvement.' : 'மேலே உள்ள பட்டனைத் தொடவும் அல்லது கணக்கு / வியாபார ஆலோசனை கேளுங்கள்.'}</div>`;
+          return;
+        }
+        thread.innerHTML = history.map((msg, idx) => {
+          if (msg.role === 'user') {
+            return `<div class="ai-bubble user">${esc(msg.text)}</div>`;
+          }
+          return `
+            <div class="ai-bubble bot">
+              <div class="ai-bubble-meta">
+                <strong>${esc(msg.title || 'AI Advisor')}</strong>
+                <span class="badge ${msg.source === 'online' ? 'paid' : 'neutral'}" style="font-size:9.5px;padding:1px 6px;">${msg.source === 'online' ? 'Online' : 'Offline'}</span>
+              </div>
+              ${msg.note ? `<div class="ai-bubble-note">${esc(msg.note)}</div>` : ''}
+              <div class="ai-answer-text">${esc(msg.text)}</div>
+              <div class="ai-bubble-actions">
+                <button type="button" class="btn btn-secondary btn-sm" data-copy-msg="${idx}" style="min-height:29px;font-size:11.5px;">Copy</button>
+                <button type="button" class="btn btn-whatsapp btn-sm" data-wa-msg="${idx}" style="min-height:29px;font-size:11.5px;">WhatsApp</button>
               </div>
             </div>
           `;
-          slot.querySelector('#ai-copy-ans').addEventListener('click', async () => {
-            try {
-              await navigator.clipboard.writeText(ans.waShareText || ans.text);
-            } catch (e) {
-              const ta = document.createElement('textarea');
-              ta.value = ans.waShareText || ans.text;
-              ta.style.position = 'fixed';
-              ta.style.opacity = '0';
-              document.body.appendChild(ta);
-              ta.select();
-              document.execCommand('copy');
-              ta.remove();
-            }
-            showToast('Tamil message copied!', { type: 'success' });
+        }).join('') + (thinking ? `<div class="ai-bubble bot"><div class="ai-answer-text">${AI.isOnlineAiReady() ? 'Thinking online…' : 'யோசித்துக்கொண்டிருக்கிறேன்…'}</div></div>` : '');
+
+        thread.querySelectorAll('[data-copy-msg]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const m = AI.getChatHistory()[Number(btn.dataset.copyMsg)];
+            if (m) copyText(m.waShareText || m.text);
           });
-          slot.querySelector('#ai-share-ans').addEventListener('click', () => {
-            window.open(`https://wa.me/?text=${encodeURIComponent(ans.waShareText || ans.text)}`, '_blank', 'noopener,noreferrer');
+        });
+        thread.querySelectorAll('[data-wa-msg]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const m = AI.getChatHistory()[Number(btn.dataset.waMsg)];
+            if (m) window.open(`https://wa.me/?text=${encodeURIComponent(m.waShareText || m.text)}`, '_blank', 'noopener,noreferrer');
           });
+        });
+        thread.scrollTop = thread.scrollHeight;
+      }
+
+      async function runPrompt(text) {
+        const clean = String(text || '').trim();
+        if (!clean) return;
+        input.value = '';
+        askBtn.disabled = true;
+        renderThread(true);
+        try {
+          await AI.ask(clean);
         } finally {
           askBtn.disabled = false;
-          askBtn.textContent = 'கேள்';
+          renderThread(false);
         }
       }
+
+      body.querySelector('#ai-toggle-setup').addEventListener('click', () => {
+        setupBox.hidden = !setupBox.hidden;
+      });
+
+      body.querySelector('#ai-clear-chat-btn').addEventListener('click', () => {
+        AI.clearChat();
+        renderThread(false);
+        showToast('Chat cleared');
+      });
+
+      body.querySelectorAll('[data-ai-lang]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          AI.saveConfig({ language: btn.dataset.aiLang });
+          openTamilAiModal(input.value);
+        });
+      });
+
+      body.querySelectorAll('[data-ai-prov]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          selectedProv = btn.dataset.aiProv;
+          body.querySelectorAll('[data-ai-prov]').forEach((b) => b.classList.toggle('active', b === btn));
+          body.querySelector('#ai-openai-extras').hidden = selectedProv !== 'openai';
+          body.querySelector('#ai-api-key').placeholder = selectedProv === 'openai' ? 'sk-...' : 'AIza...';
+        });
+      });
+
+      function saveSetupFields() {
+        AI.saveConfig({
+          provider: selectedProv,
+          apiKey: body.querySelector('#ai-api-key').value.trim(),
+          openaiUrl: body.querySelector('#ai-oai-url').value.trim(),
+          openaiModel: body.querySelector('#ai-oai-model').value.trim()
+        });
+        refreshBadge();
+      }
+
+      body.querySelector('#ai-save-cfg').addEventListener('click', () => {
+        saveSetupFields();
+        if (AI.getApiKey()) {
+          setupBox.hidden = true;
+          showToast('Online AI enabled on this device!', { type: 'success' });
+        } else {
+          showToast('Paste an API key to enable Online AI', { type: 'error' });
+        }
+      });
+
+      body.querySelector('#ai-test-cfg').addEventListener('click', async () => {
+        saveSetupFields();
+        const btn = body.querySelector('#ai-test-cfg');
+        btn.disabled = true;
+        btn.textContent = 'Testing…';
+        try {
+          const res = await AI.testConnection();
+          showToast(res.ok ? `Connected! ${res.preview}` : `Failed: ${res.error}`, {
+            type: res.ok ? 'success' : 'error',
+            duration: 4500
+          });
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Test Connection';
+        }
+      });
+
+      body.querySelector('#ai-use-offline').addEventListener('click', () => {
+        AI.saveConfig({ apiKey: '' });
+        body.querySelector('#ai-api-key').value = '';
+        refreshBadge();
+        setupBox.hidden = true;
+        showToast('Switched to Offline AI mode');
+      });
 
       body.querySelector('#ai-ask-form').addEventListener('submit', (e) => {
         e.preventDefault();
@@ -447,16 +620,7 @@
         chip.addEventListener('click', () => runPrompt(chip.dataset.aiPrompt));
       });
 
-      body.querySelector('#ai-save-key').addEventListener('click', () => {
-        AI.setApiKey(body.querySelector('#ai-gemini-key').value);
-        showToast('Gemini API Key saved on this device', { type: 'success' });
-      });
-      body.querySelector('#ai-clear-key').addEventListener('click', () => {
-        AI.setApiKey('');
-        body.querySelector('#ai-gemini-key').value = '';
-        showToast('Switched to Offline Tamil AI');
-      });
-
+      renderThread(false);
       if (initialPrompt) runPrompt(initialPrompt);
     });
   }
