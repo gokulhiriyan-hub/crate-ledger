@@ -2812,7 +2812,7 @@
       const st = Sync.getStatus().status;
       if (st === 'error' || st === 'needs-setup') openSettingsModal();
     });
-    document.getElementById('btn-ai-header').addEventListener('click', () => openTamilAiModal());
+    document.getElementById('fab-ai').addEventListener('click', () => openTamilAiModal());
     document.getElementById('btn-quick-sync').addEventListener('click', () => syncWithCloud({ manual: true }));
     document.getElementById('btn-lock-header').addEventListener('click', lockApp);
     document.getElementById('btn-install-header').addEventListener('click', openInstallModal);
