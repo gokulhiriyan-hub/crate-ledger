@@ -1875,6 +1875,16 @@
           partnerB: ''
         };
 
+    const isKnownRateItem = items.some((name) => name.toLowerCase() === String(draft.item || '').toLowerCase());
+    let isOtherSelected = Boolean(draft.item) && !isKnownRateItem;
+
+    const presetOtherItems = ['Packing Bags', 'Covers / Pouches', 'Labels / Stickers', 'Sugar', 'Milk Powder', 'Cardamom', 'Masala', 'Coffee', 'Mixture', 'Fuel'];
+    const pastCustomItems = state.purchases
+      .map((p) => String(p.item || '').trim())
+      .filter((name) => name && !items.some((r) => r.toLowerCase() === name.toLowerCase()));
+    const otherChoices = Array.from(new Set([...pastCustomItems, ...presetOtherItems]));
+    const draftInDropdown = otherChoices.some((o) => o.toLowerCase() === String(draft.item || '').toLowerCase());
+
     const html = `
       <form id="purchase-form">
         <div class="form-grid" style="margin-bottom:12px;">
@@ -1896,9 +1906,20 @@
           <label class="form-label">Purchase Item</label>
           <div class="seg-group" id="pf-item-group">
             ${items.map((name) => `
-              <button type="button" class="seg-btn ${draft.item.toLowerCase() === name.toLowerCase() ? 'active' : ''}" data-item="${esc(name)}">${esc(name)}</button>
+              <button type="button" class="seg-btn ${!isOtherSelected && draft.item.toLowerCase() === name.toLowerCase() ? 'active' : ''}" data-item="${esc(name)}">${esc(name)}</button>
             `).join('')}
+            <button type="button" class="seg-btn ${isOtherSelected ? 'active' : ''}" data-item="__other__">Other</button>
           </div>
+        </div>
+
+        <div class="form-group" id="pf-other-item-wrap" ${isOtherSelected ? '' : 'hidden'}>
+          <label class="form-label" for="pf-other-select">Select or Enter Item Name</label>
+          <select id="pf-other-select" class="form-control" style="margin-bottom:6px;">
+            <option value="">-- Choose Item --</option>
+            ${otherChoices.map((o) => `<option value="${esc(o)}" ${isOtherSelected && draft.item.toLowerCase() === o.toLowerCase() ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+            <option value="__custom__" ${isOtherSelected && !draftInDropdown ? 'selected' : ''}>+ Type custom item name…</option>
+          </select>
+          <input type="text" id="pf-other-custom" class="form-control" placeholder="Enter item name (e.g. Tea Bags)" value="${isOtherSelected && !draftInDropdown ? esc(draft.item) : ''}" ${isOtherSelected && !draftInDropdown ? '' : 'hidden'} />
         </div>
 
         <div class="form-grid" style="margin-bottom:12px;">
@@ -2009,11 +2030,36 @@
         vEl.style.color = Math.abs(variance) < 0.01 ? 'var(--success)' : 'var(--danger)';
       }
 
+      const otherWrap = body.querySelector('#pf-other-item-wrap');
+      const otherSelect = body.querySelector('#pf-other-select');
+      const otherCustom = body.querySelector('#pf-other-custom');
+
       body.querySelectorAll('#pf-item-group .seg-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
-          selectedItem = btn.dataset.item;
           body.querySelectorAll('#pf-item-group .seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+          if (btn.dataset.item === '__other__') {
+            isOtherSelected = true;
+            otherWrap.hidden = false;
+            if (otherSelect.value === '__custom__') {
+              otherCustom.hidden = false;
+              otherCustom.focus();
+            }
+          } else {
+            isOtherSelected = false;
+            otherWrap.hidden = true;
+            selectedItem = btn.dataset.item;
+          }
         });
+      });
+
+      otherSelect.addEventListener('change', () => {
+        if (otherSelect.value === '__custom__') {
+          otherCustom.hidden = false;
+          otherCustom.focus();
+        } else {
+          otherCustom.hidden = true;
+          otherCustom.value = '';
+        }
       });
 
       body.querySelectorAll('#pf-mode-group .seg-btn').forEach((btn) => {
@@ -2070,10 +2116,24 @@
 
       body.querySelector('#purchase-form').addEventListener('submit', (e) => {
         e.preventDefault();
+        let finalItem = selectedItem;
+        if (isOtherSelected) {
+          if (otherSelect.value === '__custom__') {
+            finalItem = otherCustom.value.trim();
+          } else {
+            finalItem = (otherSelect.value || otherCustom.value || '').trim();
+          }
+          if (!finalItem) {
+            showToast('Select or enter an item name for Other', { type: 'error' });
+            if (otherSelect.value === '__custom__') otherCustom.focus();
+            else otherSelect.focus();
+            return;
+          }
+        }
         Store.upsertPurchase({
           id: existing ? existing.id : undefined,
           date: body.querySelector('#pf-date').value,
-          item: selectedItem,
+          item: finalItem,
           amountPaid: amtInput.value,
           qtyKg: qtyInput.value,
           paymentMode: selectedMode,
