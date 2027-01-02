@@ -1334,9 +1334,9 @@
               </span>
               <div class="entry-actions">
                 ${d.status === 'Pending'
-                  ? `<button type="button" class="btn btn-success btn-sm" data-mark-paid="${esc(raw.id)}">✓ Mark Paid</button>`
-                  : ''}
-                <button type="button" class="btn btn-ghost btn-sm" data-edit-sale="${esc(raw.id)}">Edit</button>
+                  ? `<button type="button" class="btn btn-success btn-sm" data-mark-paid="${esc(raw.id)}">✓ Mark Paid</button>
+                     <button type="button" class="btn btn-ghost btn-sm" data-edit-sale="${esc(raw.id)}">Edit</button>`
+                  : `<span class="badge paid" title="Payment completed — editing locked">🔒 Locked</span>`}
               </div>
             </div>
           </article>
@@ -1389,6 +1389,10 @@
   }
 
   function openSaleModal(existing = null) {
+    if (existing && Store.computeSaleDerived(existing).status === 'Paid') {
+      showToast('Paid sales are locked and cannot be edited');
+      return;
+    }
     const state = Store.getState();
     const items = state.rates.map((r) => r.item);
     const customers = Store.getUniqueCustomers();
@@ -1787,9 +1791,9 @@
                   ${d.isIncomplete ? 'Needs reconciliation' : `Splits match ${Store.formatINR(d.partnerSum)}`}
                 </span>
                 <div class="entry-actions">
-                  <button type="button" class="btn ${d.isIncomplete ? 'btn-primary' : 'btn-ghost'} btn-sm" data-edit-pur="${esc(raw.id)}">
-                    ${d.isIncomplete ? 'Complete Entry' : 'Edit'}
-                  </button>
+                  ${d.isIncomplete
+                    ? `<button type="button" class="btn btn-primary btn-sm" data-edit-pur="${esc(raw.id)}">Complete Entry</button>`
+                    : `<span class="badge paid" title="Payment &amp; splits completed — editing locked">🔒 Locked</span>`}
                 </div>
               </div>
             </article>
@@ -1828,6 +1832,10 @@
   }
 
   function openPurchaseModal(existing = null) {
+    if (existing && !Store.computePurchaseDerived(existing).isIncomplete) {
+      showToast('Completed purchases are locked and cannot be edited');
+      return;
+    }
     const state = Store.getState();
     const [pA, pB] = state.partners;
     const items = state.rates.map((r) => r.item);
