@@ -174,29 +174,7 @@
       };
     }
 
-    // WhatsApp Ad / Marketing Post
-    if (/whatsapp|ad|promo|message|status|விளம்பரம்|வாட்ஸ்அப்|மெசேஜ்|ஸ்டேட்டஸ்|offer|சலுகை|ஆஃபர்/.test(q)) {
-      const waAd = [
-        `☕🍪 *புதிய & சுவையான டீ, வரிகி, பிஸ்கட்!* 🍪☕`,
-        ``,
-        `உங்கள் குடும்பத்திற்கு சூப்பர் சுவை! சுத்தமான, புதிய ஸ்டாக் இப்போது கிடைக்கும்:`,
-        ratesList,
-        ``,
-        `🎁 *இன்றைய சிறப்பு சலுகை:*`,
-        `👉 டீ (½ KG) + வரிகி (½ KG) காம்போ எடுத்தால் *₹15 தள்ளுபடி!*`,
-        `👉 ₹500 மேல் ஆர்டருக்கு இலவச பேக்கிங் / விரைவு டெலிவரி!`,
-        ``,
-        `📲 ஆர்டர் செய்ய WhatsApp-இல் மெசேஜ் அனுப்புங்கள்!`,
-        `💳 GPay / UPI: ${upiId}`
-      ].join('\n');
-      return {
-        title: 'WhatsApp விளம்பரப் பதிவு (Share-க்குத் தயார்)',
-        text: waAd,
-        waShareText: waAd
-      };
-    }
-
-    // Combo / Bundle Ideas
+    // Combo / Bundle Ideas (checked before general ad/offer keywords so "combo offer" hits here)
     if (/combo|bundle|காம்போ|தொகுப்பு|pack|பேக்|biscuit|பிஸ்கட்/.test(q)) {
       const tea = state.rates.find((r) => r.item.toLowerCase() === 'tea');
       const varikee = state.rates.find((r) => r.item.toLowerCase() === 'varikee');
@@ -222,6 +200,28 @@
           `💡 *டிப்:* ¼ KG பேக் விலை லாப விகிதம் அதிகம் என்பதால் அதை முன்வைத்து விளம்பரம் செய்யவும்!`
         ].join('\n'),
         waShareText: `🎁 *மாலை டீ டைம் காம்போ ஆஃபர்!*\n☕ டீ ½ KG + 🥨 வரிகி ½ KG = *${Store.formatINR(combo1)}* மட்டுமே (₹15 சேமிப்பு)!\n🍪 டீ + வரிகி + பிஸ்கட் (தலா ¼ KG) = *${Store.formatINR(combo2)}*!\n💳 UPI: ${upiId}`
+      };
+    }
+
+    // WhatsApp Ad / Marketing Post
+    if (/whatsapp|ad|promo|message|status|விளம்பரம்|வாட்ஸ்அப்|மெசேஜ்|ஸ்டேட்டஸ்|offer|சலுகை|ஆஃபர்/.test(q)) {
+      const waAd = [
+        `☕🍪 *புதிய & சுவையான டீ, வரிகி, பிஸ்கட்!* 🍪☕`,
+        ``,
+        `உங்கள் குடும்பத்திற்கு சூப்பர் சுவை! சுத்தமான, புதிய ஸ்டாக் இப்போது கிடைக்கும்:`,
+        ratesList,
+        ``,
+        `🎁 *இன்றைய சிறப்பு சலுகை:*`,
+        `👉 டீ (½ KG) + வரிகி (½ KG) காம்போ எடுத்தால் *₹15 தள்ளுபடி!*`,
+        `👉 ₹500 மேல் ஆர்டருக்கு இலவச பேக்கிங் / விரைவு டெலிவரி!`,
+        ``,
+        `📲 ஆர்டர் செய்ய WhatsApp-இல் மெசேஜ் அனுப்புங்கள்!`,
+        `💳 GPay / UPI: ${upiId}`
+      ].join('\n');
+      return {
+        title: 'WhatsApp விளம்பரப் பதிவு (Share-க்குத் தயார்)',
+        text: waAd,
+        waShareText: waAd
       };
     }
 
