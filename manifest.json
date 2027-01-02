@@ -1,8 +1,8 @@
 {
   "id": "./index.html",
-  "name": "Crate Ledger",
-  "short_name": "Crate Ledger",
-  "description": "Mobile-first ledger for tracking sales, purchases, rate cards, and partner splits (Vijiyan & Gokul).",
+  "name": "VG Sellers",
+  "short_name": "VG Sellers",
+  "description": "VG Sellers — Mobile-first billing, sales, purchases, rate cards, UPI QR, Tamil AI & partner ledger.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
@@ -12,25 +12,25 @@
   "categories": ["business", "finance", "productivity"],
   "icons": [
     {
-      "src": "./icons/icon-192.png",
+      "src": "./icons/icon-192.png?v=1.7.0",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icons/icon-512.png",
+      "src": "./icons/icon-512.png?v=1.7.0",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icons/icon-maskable-512.png",
+      "src": "./icons/icon-maskable-512.png?v=1.7.0",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "./icons/icon.svg",
+      "src": "./icons/icon.svg?v=1.7.0",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
@@ -42,21 +42,21 @@
       "short_name": "Add Sale",
       "description": "Record a new customer sale",
       "url": "./index.html#sales?new=1",
-      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "./icons/icon-192.png?v=1.7.0", "sizes": "192x192", "type": "image/png" }]
     },
     {
-      "name": "New Purchase",
-      "short_name": "Add Purchase",
-      "description": "Record a new stock purchase",
-      "url": "./index.html#purchases?new=1",
-      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "name": "Quick Billing",
+      "short_name": "Billing",
+      "description": "Create a new bill receipt",
+      "url": "./index.html#billing",
+      "icons": [{ "src": "./icons/icon-192.png?v=1.7.0", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "Dashboard",
       "short_name": "Dashboard",
-      "description": "View KPIs and partner reconciliation",
+      "description": "View KPIs and collections",
       "url": "./index.html#dashboard",
-      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "./icons/icon-192.png?v=1.7.0", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }
