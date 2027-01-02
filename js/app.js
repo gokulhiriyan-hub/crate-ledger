@@ -18,6 +18,9 @@
     billDiscount: '',
     billPayStatus: 'Gpay', // 'pending' | 'Gpay' | 'Cash' | 'UPI'
     collectPeriod: 'day', // 'day' | 'week' | 'month'
+    aiAutoSpeak: localStorage.getItem('vg_ai_autospeak') === '1',
+    aiListening: false,
+    aiSpeakingIdx: -1,
     deferredInstallPrompt: null,
     activeModal: null,
     importMode: null
@@ -147,7 +150,7 @@
   function updateFab() {
     const fab = document.getElementById('fab-add');
     const label = document.getElementById('fab-label');
-    if (ui.activeTab === 'billing') {
+    if (ui.activeTab === 'billing' || ui.activeTab === 'ai') {
       fab.classList.add('hidden');
       return;
     }
@@ -162,8 +165,12 @@
   }
 
   function switchTab(tabName) {
-    const valid = ['dashboard', 'billing', 'sales', 'purchases', 'rates'];
+    const valid = ['dashboard', 'billing', 'sales', 'purchases', 'rates', 'ai'];
     if (!valid.includes(tabName)) tabName = 'dashboard';
+    if (ui.activeTab === 'ai' && tabName !== 'ai') {
+      stopVoiceInput();
+      stopSpeaking();
+    }
     ui.activeTab = tabName;
 
     document.querySelectorAll('.tab-view').forEach((sec) => {
@@ -332,12 +339,147 @@
     });
   }
 
-  function openTamilAiModal(initialPrompt = '') {
+  /* ========================================================================
+     SPEAK AI (Two-Way Voice Input + Text-to-Speech) & DEDICATED AI TAB
+     ======================================================================== */
+  let activeRecognition = null;
+
+  function getSpeechLang() {
     const AI = window.CrateAI;
-    if (!AI) return;
+    const lang = AI ? AI.getConfig().language : 'ta';
+    return lang === 'ta' ? 'ta-IN' : 'en-IN';
+  }
+
+  function stripForSpeech(raw) {
+    const lang = window.CrateAI ? window.CrateAI.getConfig().language : 'ta';
+    const rupeeWord = lang === 'ta' ? 'ரூபாய் ' : 'rupees ';
+    return String(raw || '')
+      .replace(/₹\s*/g, rupeeWord)
+      .replace(/[•*`#_~>]/g, ' ')
+      .replace(/[─━—]+/g, ', ')
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function stopSpeaking() {
+    ui.aiSpeakingIdx = -1;
+    try {
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+    } catch (e) {}
+  }
+
+  function speakText(rawText, msgIdx = -1, onEnd = null) {
+    if (!('speechSynthesis' in window)) {
+      showToast('Voice playback is not supported in this browser', { type: 'error' });
+      return;
+    }
+    stopSpeaking();
+    const cleaned = stripForSpeech(rawText);
+    if (!cleaned) return;
+    const langCode = getSpeechLang();
+    const utter = new SpeechSynthesisUtterance(cleaned);
+    utter.lang = langCode;
+    utter.rate = langCode === 'ta-IN' ? 0.94 : 1.0;
+
+    try {
+      const voices = window.speechSynthesis.getVoices() || [];
+      const exact = voices.find((v) => v.lang && v.lang.toLowerCase() === langCode.toLowerCase());
+      const prefix = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(langCode.slice(0, 2).toLowerCase()));
+      if (exact || prefix) utter.voice = exact || prefix;
+    } catch (e) {}
+
+    ui.aiSpeakingIdx = msgIdx;
+    utter.onend = () => {
+      ui.aiSpeakingIdx = -1;
+      if (typeof onEnd === 'function') onEnd();
+    };
+    utter.onerror = () => {
+      ui.aiSpeakingIdx = -1;
+      if (typeof onEnd === 'function') onEnd();
+    };
+    window.speechSynthesis.speak(utter);
+  }
+
+  function stopVoiceInput() {
+    ui.aiListening = false;
+    if (activeRecognition) {
+      try { activeRecognition.stop(); } catch (e) {}
+      activeRecognition = null;
+    }
+  }
+
+  function startVoiceInput({ onInterim, onFinal, onStateChange }) {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      showToast('Voice input requires Chrome / Edge / Safari on HTTPS or localhost', { type: 'error', duration: 4000 });
+      return;
+    }
+    stopSpeaking();
+    if (ui.aiListening) {
+      stopVoiceInput();
+      if (onStateChange) onStateChange(false);
+      return;
+    }
+    const rec = new SpeechRec();
+    rec.lang = getSpeechLang();
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    let finalTranscript = '';
+
+    rec.onstart = () => {
+      ui.aiListening = true;
+      if (onStateChange) onStateChange(true);
+    };
+    rec.onresult = (event) => {
+      let interim = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const chunk = event.results[i][0].transcript;
+        if (event.results[i].isFinal) finalTranscript += chunk + ' ';
+        else interim += chunk;
+      }
+      if (onInterim) onInterim((finalTranscript + interim).trim());
+    };
+    rec.onerror = (ev) => {
+      ui.aiListening = false;
+      activeRecognition = null;
+      if (onStateChange) onStateChange(false);
+      if (ev.error === 'not-allowed') {
+        showToast('Microphone permission denied — allow mic access in browser settings', { type: 'error', duration: 4500 });
+      } else if (ev.error !== 'aborted' && ev.error !== 'no-speech') {
+        showToast(`Voice error: ${ev.error}`, { type: 'error' });
+      }
+    };
+    rec.onend = () => {
+      ui.aiListening = false;
+      activeRecognition = null;
+      if (onStateChange) onStateChange(false);
+      const cleaned = finalTranscript.trim();
+      if (cleaned && onFinal) onFinal(cleaned);
+    };
+
+    activeRecognition = rec;
+    try {
+      rec.start();
+    } catch (e) {
+      ui.aiListening = false;
+      activeRecognition = null;
+      if (onStateChange) onStateChange(false);
+    }
+  }
+
+  function openTamilAiModal() {
+    switchTab('ai');
+  }
+
+  function renderAiTab(initialPrompt = '') {
+    const el = document.getElementById('view-ai');
+    const AI = window.CrateAI;
+    if (!el || !AI) return;
     const cfg = AI.getConfig();
     const onlineReady = AI.isOnlineAiReady();
     const insights = AI.generateLiveInsights();
+    const activeLang = cfg.language || 'ta';
 
     const promptsByLang = {
       ta: [
@@ -366,81 +508,98 @@
       ]
     };
 
-    const activeLang = cfg.language || 'ta';
     const quickPrompts = promptsByLang[activeLang] || promptsByLang.ta;
 
-    const html = `
-      <div class="ai-top-bar">
-        <span class="badge ${onlineReady ? 'paid' : 'neutral'}" id="ai-mode-badge">
-          ${onlineReady ? `● Online AI (${cfg.provider === 'openai' ? esc(cfg.openaiModel || 'OpenAI') : 'Gemini'})` : '⚡ Offline AI · Instant'}
-        </span>
-        <div style="display:flex;gap:5px;">
-          <button type="button" class="btn btn-ghost btn-sm" style="min-height:28px;padding:0 8px;font-size:11px;" id="ai-clear-chat-btn">Clear</button>
-          <button type="button" class="btn btn-secondary btn-sm" style="min-height:28px;padding:0 9px;font-size:11px;" id="ai-toggle-setup">${onlineReady ? 'Online AI ⚙' : 'Setup Online AI'}</button>
-        </div>
-      </div>
-
-      <div class="seg-group" id="ai-lang-group" style="margin-bottom:9px;">
-        <button type="button" class="seg-btn ${activeLang === 'ta' ? 'active' : ''}" data-ai-lang="ta" style="min-height:32px;font-size:12px;">தமிழ்</button>
-        <button type="button" class="seg-btn ${activeLang === 'en' ? 'active' : ''}" data-ai-lang="en" style="min-height:32px;font-size:12px;">English</button>
-        <button type="button" class="seg-btn ${activeLang === 'tanglish' ? 'active' : ''}" data-ai-lang="tanglish" style="min-height:32px;font-size:12px;">Tanglish</button>
-      </div>
-
-      <!-- Online AI Provider Setup Drawer -->
-      <div class="settings-section" id="ai-online-setup" style="margin-bottom:10px;background:#F4FBF7;border-color:#BFE0D2;" hidden>
-        <h3 style="margin-bottom:4px;">Online AI Setup (Multi-Turn Chat)</h3>
-        <p style="margin-bottom:8px;font-size:12px;">Connect a free <strong>Google Gemini</strong> key (<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--primary);font-weight:700;">aistudio.google.com/apikey</a>) or any OpenAI-compatible API. Stored <strong>only on this device</strong>.</p>
-
-        <div class="seg-group" id="ai-prov-group" style="margin-bottom:8px;">
-          <button type="button" class="seg-btn ${cfg.provider !== 'openai' ? 'active' : ''}" data-ai-prov="gemini" style="min-height:34px;font-size:12px;">Google Gemini</button>
-          <button type="button" class="seg-btn ${cfg.provider === 'openai' ? 'active' : ''}" data-ai-prov="openai" style="min-height:34px;font-size:12px;">OpenAI / Compatible</button>
-        </div>
-
-        <div class="form-group" style="margin-bottom:8px;">
-          <label class="form-label" for="ai-api-key">API Key</label>
-          <input type="password" id="ai-api-key" class="form-control" placeholder="${cfg.provider === 'openai' ? 'sk-...' : 'AIza...'}" value="${esc(cfg.apiKey)}" />
-        </div>
-
-        <div id="ai-openai-extras" ${cfg.provider === 'openai' ? '' : 'hidden'}>
-          <div class="form-grid" style="margin-bottom:8px;">
-            <div class="form-group">
-              <label class="form-label" for="ai-oai-url">Endpoint URL</label>
-              <input type="url" id="ai-oai-url" class="form-control" style="font-size:12px;" value="${esc(cfg.openaiUrl)}" />
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="ai-oai-model">Model</label>
-              <input type="text" id="ai-oai-model" class="form-control" style="font-size:12.5px;" value="${esc(cfg.openaiModel)}" />
-            </div>
+    el.innerHTML = `
+      <div class="card" style="padding:13px 14px;">
+        <div class="ai-top-bar">
+          <span class="badge ${onlineReady ? 'paid' : 'neutral'}" id="ai-mode-badge">
+            ${onlineReady ? `● Online AI (${cfg.provider === 'openai' ? esc(cfg.openaiModel || 'OpenAI') : 'Gemini'})` : '⚡ Offline AI · Instant'}
+          </span>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-ghost btn-sm ai-auto-speak-btn ${ui.aiAutoSpeak ? 'active' : ''}" style="min-height:28px;padding:0 8px;font-size:11px;" id="ai-autospeak-btn" title="Auto-read AI replies aloud">
+              ${ui.aiAutoSpeak ? '🔊 Speak ON' : '🔇 Speak OFF'}
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" style="min-height:28px;padding:0 8px;font-size:11px;" id="ai-clear-chat-btn">Clear</button>
+            <button type="button" class="btn btn-secondary btn-sm" style="min-height:28px;padding:0 9px;font-size:11px;" id="ai-toggle-setup">${onlineReady ? 'Online ⚙' : 'Setup Online AI'}</button>
           </div>
         </div>
 
-        <div class="btn-grid" style="margin-bottom:6px;">
-          <button type="button" class="btn btn-primary btn-sm" id="ai-save-cfg">Save &amp; Enable</button>
-          <button type="button" class="btn btn-secondary btn-sm" id="ai-test-cfg">Test Connection</button>
+        <div class="seg-group" id="ai-lang-group" style="margin-bottom:9px;">
+          <button type="button" class="seg-btn ${activeLang === 'ta' ? 'active' : ''}" data-ai-lang="ta" style="min-height:32px;font-size:12px;">தமிழ்</button>
+          <button type="button" class="seg-btn ${activeLang === 'en' ? 'active' : ''}" data-ai-lang="en" style="min-height:32px;font-size:12px;">English</button>
+          <button type="button" class="seg-btn ${activeLang === 'tanglish' ? 'active' : ''}" data-ai-lang="tanglish" style="min-height:32px;font-size:12px;">Tanglish</button>
         </div>
-        <button type="button" class="btn btn-ghost btn-sm btn-block" id="ai-use-offline">Disconnect (Offline Only)</button>
+
+        <!-- Online AI Provider Setup Drawer -->
+        <div class="settings-section" id="ai-online-setup" style="margin-bottom:10px;background:#F4FBF7;border-color:#BFE0D2;" hidden>
+          <h3 style="margin-bottom:4px;">Online AI Setup (Multi-Turn Chat)</h3>
+          <p style="margin-bottom:8px;font-size:12px;">Connect a free <strong>Google Gemini</strong> key (<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="color:var(--primary);font-weight:700;">aistudio.google.com/apikey</a>) or any OpenAI-compatible API. Stored <strong>only on this device</strong>.</p>
+
+          <div class="seg-group" id="ai-prov-group" style="margin-bottom:8px;">
+            <button type="button" class="seg-btn ${cfg.provider !== 'openai' ? 'active' : ''}" data-ai-prov="gemini" style="min-height:34px;font-size:12px;">Google Gemini</button>
+            <button type="button" class="seg-btn ${cfg.provider === 'openai' ? 'active' : ''}" data-ai-prov="openai" style="min-height:34px;font-size:12px;">OpenAI / Compatible</button>
+          </div>
+
+          <div class="form-group" style="margin-bottom:8px;">
+            <label class="form-label" for="ai-api-key">API Key</label>
+            <input type="password" id="ai-api-key" class="form-control" placeholder="${cfg.provider === 'openai' ? 'sk-...' : 'AIza...'}" value="${esc(cfg.apiKey)}" />
+          </div>
+
+          <div id="ai-openai-extras" ${cfg.provider === 'openai' ? '' : 'hidden'}>
+            <div class="form-grid" style="margin-bottom:8px;">
+              <div class="form-group">
+                <label class="form-label" for="ai-oai-url">Endpoint URL</label>
+                <input type="url" id="ai-oai-url" class="form-control" style="font-size:12px;" value="${esc(cfg.openaiUrl)}" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="ai-oai-model">Model</label>
+                <input type="text" id="ai-oai-model" class="form-control" style="font-size:12.5px;" value="${esc(cfg.openaiModel)}" />
+              </div>
+            </div>
+          </div>
+
+          <div class="btn-grid" style="margin-bottom:6px;">
+            <button type="button" class="btn btn-primary btn-sm" id="ai-save-cfg">Save &amp; Enable</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="ai-test-cfg">Test Connection</button>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm btn-block" id="ai-use-offline">Disconnect (Offline Only)</button>
+        </div>
+
+        <!-- Quick Prompt Chips -->
+        <div class="ai-chip-grid" id="ai-chips-wrap">
+          ${quickPrompts.map(([label, prompt]) => `
+            <button type="button" class="ai-prompt-chip" data-ai-prompt="${esc(prompt)}">${esc(label)}</button>
+          `).join('')}
+        </div>
+
+        <!-- Multi-turn Chat History -->
+        <div class="ai-chat-thread ai-tab-chat" id="ai-chat-thread"></div>
+
+        <!-- Listening indicator -->
+        <div class="ai-speak-status" id="ai-listen-bar" hidden>
+          <span>● Listening (${activeLang === 'ta' ? 'தமிழ்' : 'English'})… speak now</span>
+          <button type="button" class="btn btn-danger-outline btn-sm" style="min-height:24px;padding:0 8px;font-size:11px;" id="ai-stop-mic">Stop</button>
+        </div>
+
+        <!-- Prompt Input + Speak AI Mic -->
+        <form id="ai-ask-form" class="pos-code-bar" style="margin:8px 0 0;gap:6px;">
+          <button type="button" class="ai-mic-btn ${ui.aiListening ? 'listening' : ''}" id="ai-mic-btn" title="Speak AI (Voice Input)" aria-label="Speak to AI">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <line x1="12" x2="12" y1="19" y2="22" />
+            </svg>
+          </button>
+          <input type="text" id="ai-prompt-input" class="form-control" style="flex:1;min-height:46px;" placeholder="${activeLang === 'en' ? 'Tap mic or type your question…' : 'மைக் அழுத்தி பேசவும் அல்லது டைப் செய்யவும்…'}" value="${esc(initialPrompt)}" />
+          <button type="submit" class="btn btn-primary" id="ai-ask-btn" style="min-height:46px;padding:0 13px;">${activeLang === 'en' ? 'Ask' : 'கேள்'}</button>
+        </form>
       </div>
 
-      <!-- Quick Prompt Chips -->
-      <div class="ai-chip-grid" id="ai-chips-wrap">
-        ${quickPrompts.map(([label, prompt]) => `
-          <button type="button" class="ai-prompt-chip" data-ai-prompt="${esc(prompt)}">${esc(label)}</button>
-        `).join('')}
-      </div>
-
-      <!-- Multi-turn Chat History -->
-      <div class="ai-chat-thread" id="ai-chat-thread"></div>
-
-      <!-- Sticky Input Bar -->
-      <form id="ai-ask-form" class="pos-code-bar" style="margin:8px 0 12px;">
-        <input type="text" id="ai-prompt-input" class="form-control" style="flex:1;" placeholder="${activeLang === 'en' ? 'Ask for clarification or business ideas…' : 'தமிழ் / English / Tanglish கேள்வி கேளுங்கள்…'}" value="${esc(initialPrompt)}" />
-        <button type="submit" class="btn btn-primary" id="ai-ask-btn">${activeLang === 'en' ? 'Ask' : 'கேள்'}</button>
-      </form>
-
-      <div class="section-heading" style="margin-top:8px;">
+      <div class="section-heading">
         <h3>${activeLang === 'en' ? 'Live Ledger Insights' : 'உங்கள் கணக்கின் முக்கிய ஆலோசனைகள்'}</h3>
       </div>
-      <div>
+      <div class="card" style="padding:12px;">
         ${insights.map((ins) => `
           <div class="ai-insight-item ${ins.tone || ''}">
             <div class="ai-insight-title"><span>${ins.icon}</span><span>${esc(ins.title)}</span></div>
@@ -450,179 +609,233 @@
       </div>
     `;
 
-    openModal('VG Sellers AI Advisor', html, (body) => {
-      const thread = body.querySelector('#ai-chat-thread');
-      const input = body.querySelector('#ai-prompt-input');
-      const askBtn = body.querySelector('#ai-ask-btn');
-      const setupBox = body.querySelector('#ai-online-setup');
-      const badge = body.querySelector('#ai-mode-badge');
-      let selectedProv = cfg.provider || 'gemini';
+    const thread = el.querySelector('#ai-chat-thread');
+    const input = el.querySelector('#ai-prompt-input');
+    const askBtn = el.querySelector('#ai-ask-btn');
+    const micBtn = el.querySelector('#ai-mic-btn');
+    const listenBar = el.querySelector('#ai-listen-bar');
+    const setupBox = el.querySelector('#ai-online-setup');
+    const badge = el.querySelector('#ai-mode-badge');
+    const autoSpeakBtn = el.querySelector('#ai-autospeak-btn');
+    let selectedProv = cfg.provider || 'gemini';
 
-      function refreshBadge() {
-        const cur = AI.getConfig();
-        const ready = AI.isOnlineAiReady();
-        badge.className = `badge ${ready ? 'paid' : 'neutral'}`;
-        badge.textContent = ready
-          ? `● Online AI (${cur.provider === 'openai' ? cur.openaiModel || 'OpenAI' : 'Gemini'})`
-          : '⚡ Offline AI · Instant';
-        const toggleBtn = body.querySelector('#ai-toggle-setup');
-        if (toggleBtn) toggleBtn.textContent = ready ? 'Online AI ⚙' : 'Setup Online AI';
+    function refreshBadge() {
+      const cur = AI.getConfig();
+      const ready = AI.isOnlineAiReady();
+      badge.className = `badge ${ready ? 'paid' : 'neutral'}`;
+      badge.textContent = ready
+        ? `● Online AI (${cur.provider === 'openai' ? cur.openaiModel || 'OpenAI' : 'Gemini'})`
+        : '⚡ Offline AI · Instant';
+      const toggleBtn = el.querySelector('#ai-toggle-setup');
+      if (toggleBtn) toggleBtn.textContent = ready ? 'Online ⚙' : 'Setup Online AI';
+    }
+
+    async function copyText(val) {
+      try {
+        await navigator.clipboard.writeText(val);
+      } catch (e) {
+        const ta = document.createElement('textarea');
+        ta.value = val;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
       }
+      showToast('Copied!', { type: 'success' });
+    }
 
-      async function copyText(val) {
-        try {
-          await navigator.clipboard.writeText(val);
-        } catch (e) {
-          const ta = document.createElement('textarea');
-          ta.value = val;
-          ta.style.position = 'fixed';
-          ta.style.opacity = '0';
-          document.body.appendChild(ta);
-          ta.select();
-          document.execCommand('copy');
-          ta.remove();
-        }
-        showToast('Copied!', { type: 'success' });
+    function renderThread(thinking = false) {
+      const history = AI.getChatHistory();
+      if (history.length === 0 && !thinking) {
+        thread.innerHTML = `<div class="ai-empty-hint">${activeLang === 'en' ? 'Tap 🎤 Mic to Speak AI, tap a chip, or type any question.' : '🎤 மைக் பட்டனை அழுத்தி பேசவும் அல்லது மேலே உள்ள பட்டனைத் தொடவும்.'}</div>`;
+        return;
       }
-
-      function renderThread(thinking = false) {
-        const history = AI.getChatHistory();
-        if (history.length === 0 && !thinking) {
-          thread.innerHTML = `<div class="ai-empty-hint">${activeLang === 'en' ? 'Tap a quick chip above or ask any question for clarification & business improvement.' : 'மேலே உள்ள பட்டனைத் தொடவும் அல்லது கணக்கு / வியாபார ஆலோசனை கேளுங்கள்.'}</div>`;
-          return;
+      thread.innerHTML = history.map((msg, idx) => {
+        if (msg.role === 'user') {
+          return `<div class="ai-bubble user">${esc(msg.text)}</div>`;
         }
-        thread.innerHTML = history.map((msg, idx) => {
-          if (msg.role === 'user') {
-            return `<div class="ai-bubble user">${esc(msg.text)}</div>`;
-          }
-          return `
-            <div class="ai-bubble bot">
-              <div class="ai-bubble-meta">
-                <strong>${esc(msg.title || 'AI Advisor')}</strong>
-                <span class="badge ${msg.source === 'online' ? 'paid' : 'neutral'}" style="font-size:9.5px;padding:1px 6px;">${msg.source === 'online' ? 'Online' : 'Offline'}</span>
-              </div>
-              ${msg.note ? `<div class="ai-bubble-note">${esc(msg.note)}</div>` : ''}
-              <div class="ai-answer-text">${esc(msg.text)}</div>
-              <div class="ai-bubble-actions">
-                <button type="button" class="btn btn-secondary btn-sm" data-copy-msg="${idx}" style="min-height:29px;font-size:11.5px;">Copy</button>
-                <button type="button" class="btn btn-whatsapp btn-sm" data-wa-msg="${idx}" style="min-height:29px;font-size:11.5px;">WhatsApp</button>
-              </div>
+        const isSpeaking = ui.aiSpeakingIdx === idx;
+        return `
+          <div class="ai-bubble bot">
+            <div class="ai-bubble-meta">
+              <strong>${esc(msg.title || 'AI Advisor')}</strong>
+              <span class="badge ${msg.source === 'online' ? 'paid' : 'neutral'}" style="font-size:9.5px;padding:1px 6px;">${msg.source === 'online' ? 'Online' : 'Offline'}</span>
             </div>
-          `;
-        }).join('') + (thinking ? `<div class="ai-bubble bot"><div class="ai-answer-text">${AI.isOnlineAiReady() ? 'Thinking online…' : 'யோசித்துக்கொண்டிருக்கிறேன்…'}</div></div>` : '');
+            ${msg.note ? `<div class="ai-bubble-note">${esc(msg.note)}</div>` : ''}
+            <div class="ai-answer-text">${esc(msg.text)}</div>
+            <div class="ai-bubble-actions">
+              <button type="button" class="btn ${isSpeaking ? 'btn-danger-outline' : 'btn-secondary'} btn-sm" data-speak-msg="${idx}" style="min-height:29px;font-size:11.5px;">${isSpeaking ? '⏹ Stop' : '🔊 Listen'}</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-copy-msg="${idx}" style="min-height:29px;font-size:11.5px;">Copy</button>
+              <button type="button" class="btn btn-whatsapp btn-sm" data-wa-msg="${idx}" style="min-height:29px;font-size:11.5px;">WhatsApp</button>
+            </div>
+          </div>
+        `;
+      }).join('') + (thinking ? `<div class="ai-bubble bot"><div class="ai-answer-text">${AI.isOnlineAiReady() ? 'Thinking online…' : 'யோசித்துக்கொண்டிருக்கிறேன்…'}</div></div>` : '');
 
-        thread.querySelectorAll('[data-copy-msg]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const m = AI.getChatHistory()[Number(btn.dataset.copyMsg)];
-            if (m) copyText(m.waShareText || m.text);
-          });
+      thread.querySelectorAll('[data-speak-msg]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.dataset.speakMsg);
+          if (ui.aiSpeakingIdx === idx) {
+            stopSpeaking();
+            renderThread(false);
+            return;
+          }
+          const m = AI.getChatHistory()[idx];
+          if (m) {
+            speakText(m.text, idx, () => renderThread(false));
+            renderThread(false);
+          }
         });
-        thread.querySelectorAll('[data-wa-msg]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const m = AI.getChatHistory()[Number(btn.dataset.waMsg)];
-            if (m) window.open(`https://wa.me/?text=${encodeURIComponent(m.waShareText || m.text)}`, '_blank', 'noopener,noreferrer');
-          });
-        });
-        thread.scrollTop = thread.scrollHeight;
-      }
-
-      async function runPrompt(text) {
-        const clean = String(text || '').trim();
-        if (!clean) return;
-        input.value = '';
-        askBtn.disabled = true;
-        renderThread(true);
-        try {
-          await AI.ask(clean);
-        } finally {
-          askBtn.disabled = false;
-          renderThread(false);
-        }
-      }
-
-      body.querySelector('#ai-toggle-setup').addEventListener('click', () => {
-        setupBox.hidden = !setupBox.hidden;
       });
+      thread.querySelectorAll('[data-copy-msg]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const m = AI.getChatHistory()[Number(btn.dataset.copyMsg)];
+          if (m) copyText(m.waShareText || m.text);
+        });
+      });
+      thread.querySelectorAll('[data-wa-msg]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const m = AI.getChatHistory()[Number(btn.dataset.waMsg)];
+          if (m) window.open(`https://wa.me/?text=${encodeURIComponent(m.waShareText || m.text)}`, '_blank', 'noopener,noreferrer');
+        });
+      });
+      thread.scrollTop = thread.scrollHeight;
+    }
 
-      body.querySelector('#ai-clear-chat-btn').addEventListener('click', () => {
-        AI.clearChat();
+    async function runPrompt(text, shouldAutoSpeak = false) {
+      const clean = String(text || '').trim();
+      if (!clean) return;
+      input.value = '';
+      askBtn.disabled = true;
+      renderThread(true);
+      try {
+        const ans = await AI.ask(clean);
+        const hist = AI.getChatHistory();
+        const latestIdx = hist.length - 1;
+        if (shouldAutoSpeak || ui.aiAutoSpeak) {
+          speakText(ans.text, latestIdx, () => renderThread(false));
+        }
+      } finally {
+        askBtn.disabled = false;
         renderThread(false);
-        showToast('Chat cleared');
-      });
-
-      body.querySelectorAll('[data-ai-lang]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          AI.saveConfig({ language: btn.dataset.aiLang });
-          openTamilAiModal(input.value);
-        });
-      });
-
-      body.querySelectorAll('[data-ai-prov]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          selectedProv = btn.dataset.aiProv;
-          body.querySelectorAll('[data-ai-prov]').forEach((b) => b.classList.toggle('active', b === btn));
-          body.querySelector('#ai-openai-extras').hidden = selectedProv !== 'openai';
-          body.querySelector('#ai-api-key').placeholder = selectedProv === 'openai' ? 'sk-...' : 'AIza...';
-        });
-      });
-
-      function saveSetupFields() {
-        AI.saveConfig({
-          provider: selectedProv,
-          apiKey: body.querySelector('#ai-api-key').value.trim(),
-          openaiUrl: body.querySelector('#ai-oai-url').value.trim(),
-          openaiModel: body.querySelector('#ai-oai-model').value.trim()
-        });
-        refreshBadge();
       }
+    }
 
-      body.querySelector('#ai-save-cfg').addEventListener('click', () => {
-        saveSetupFields();
-        if (AI.getApiKey()) {
-          setupBox.hidden = true;
-          showToast('Online AI enabled on this device!', { type: 'success' });
-        } else {
-          showToast('Paste an API key to enable Online AI', { type: 'error' });
+    micBtn.addEventListener('click', () => {
+      startVoiceInput({
+        onStateChange: (listening) => {
+          micBtn.classList.toggle('listening', listening);
+          listenBar.hidden = !listening;
+        },
+        onInterim: (text) => { input.value = text; },
+        onFinal: (text) => {
+          runPrompt(text, true);
         }
       });
-
-      body.querySelector('#ai-test-cfg').addEventListener('click', async () => {
-        saveSetupFields();
-        const btn = body.querySelector('#ai-test-cfg');
-        btn.disabled = true;
-        btn.textContent = 'Testing…';
-        try {
-          const res = await AI.testConnection();
-          showToast(res.ok ? `Connected! ${res.preview}` : `Failed: ${res.error}`, {
-            type: res.ok ? 'success' : 'error',
-            duration: 4500
-          });
-        } finally {
-          btn.disabled = false;
-          btn.textContent = 'Test Connection';
-        }
-      });
-
-      body.querySelector('#ai-use-offline').addEventListener('click', () => {
-        AI.saveConfig({ apiKey: '' });
-        body.querySelector('#ai-api-key').value = '';
-        refreshBadge();
-        setupBox.hidden = true;
-        showToast('Switched to Offline AI mode');
-      });
-
-      body.querySelector('#ai-ask-form').addEventListener('submit', (e) => {
-        e.preventDefault();
-        runPrompt(input.value);
-      });
-
-      body.querySelectorAll('[data-ai-prompt]').forEach((chip) => {
-        chip.addEventListener('click', () => runPrompt(chip.dataset.aiPrompt));
-      });
-
-      renderThread(false);
-      if (initialPrompt) runPrompt(initialPrompt);
     });
+
+    el.querySelector('#ai-stop-mic').addEventListener('click', () => {
+      stopVoiceInput();
+      micBtn.classList.remove('listening');
+      listenBar.hidden = true;
+    });
+
+    autoSpeakBtn.addEventListener('click', () => {
+      ui.aiAutoSpeak = !ui.aiAutoSpeak;
+      try { localStorage.setItem('vg_ai_autospeak', ui.aiAutoSpeak ? '1' : '0'); } catch (e) {}
+      autoSpeakBtn.classList.toggle('active', ui.aiAutoSpeak);
+      autoSpeakBtn.textContent = ui.aiAutoSpeak ? '🔊 Speak ON' : '🔇 Speak OFF';
+      if (!ui.aiAutoSpeak) { stopSpeaking(); renderThread(false); }
+      showToast(ui.aiAutoSpeak ? 'Speak AI voice replies ON' : 'Auto-speak turned OFF');
+    });
+
+    el.querySelector('#ai-toggle-setup').addEventListener('click', () => {
+      setupBox.hidden = !setupBox.hidden;
+    });
+
+    el.querySelector('#ai-clear-chat-btn').addEventListener('click', () => {
+      stopSpeaking();
+      AI.clearChat();
+      renderThread(false);
+      showToast('Chat cleared');
+    });
+
+    el.querySelectorAll('[data-ai-lang]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        stopSpeaking();
+        stopVoiceInput();
+        AI.saveConfig({ language: btn.dataset.aiLang });
+        renderAiTab(input.value);
+      });
+    });
+
+    el.querySelectorAll('[data-ai-prov]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedProv = btn.dataset.aiProv;
+        el.querySelectorAll('[data-ai-prov]').forEach((b) => b.classList.toggle('active', b === btn));
+        el.querySelector('#ai-openai-extras').hidden = selectedProv !== 'openai';
+        el.querySelector('#ai-api-key').placeholder = selectedProv === 'openai' ? 'sk-...' : 'AIza...';
+      });
+    });
+
+    function saveSetupFields() {
+      AI.saveConfig({
+        provider: selectedProv,
+        apiKey: el.querySelector('#ai-api-key').value.trim(),
+        openaiUrl: el.querySelector('#ai-oai-url').value.trim(),
+        openaiModel: el.querySelector('#ai-oai-model').value.trim()
+      });
+      refreshBadge();
+    }
+
+    el.querySelector('#ai-save-cfg').addEventListener('click', () => {
+      saveSetupFields();
+      if (AI.getApiKey()) {
+        setupBox.hidden = true;
+        showToast('Online AI enabled on this device!', { type: 'success' });
+      } else {
+        showToast('Paste an API key to enable Online AI', { type: 'error' });
+      }
+    });
+
+    el.querySelector('#ai-test-cfg').addEventListener('click', async () => {
+      saveSetupFields();
+      const btn = el.querySelector('#ai-test-cfg');
+      btn.disabled = true;
+      btn.textContent = 'Testing…';
+      try {
+        const res = await AI.testConnection();
+        showToast(res.ok ? `Connected! ${res.preview}` : `Failed: ${res.error}`, {
+          type: res.ok ? 'success' : 'error',
+          duration: 4500
+        });
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Test Connection';
+      }
+    });
+
+    el.querySelector('#ai-use-offline').addEventListener('click', () => {
+      AI.saveConfig({ apiKey: '' });
+      el.querySelector('#ai-api-key').value = '';
+      refreshBadge();
+      setupBox.hidden = true;
+      showToast('Switched to Offline AI mode');
+    });
+
+    el.querySelector('#ai-ask-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      runPrompt(input.value, false);
+    });
+
+    el.querySelectorAll('[data-ai-prompt]').forEach((chip) => {
+      chip.addEventListener('click', () => runPrompt(chip.dataset.aiPrompt, false));
+    });
+
+    renderThread(false);
+    if (initialPrompt) runPrompt(initialPrompt, false);
   }
 
   function renderDashboard() {
@@ -2944,6 +3157,7 @@
     else if (ui.activeTab === 'sales') renderSales();
     else if (ui.activeTab === 'purchases') renderPurchases();
     else if (ui.activeTab === 'rates') renderRates();
+    else if (ui.activeTab === 'ai') renderAiTab();
   }
 
   /* Smart Online Two-Way Sync (pulls newer remote data automatically on open/resume) */
@@ -3088,7 +3302,6 @@
       const st = Sync.getStatus().status;
       if (st === 'error' || st === 'needs-setup') openSettingsModal();
     });
-    document.getElementById('fab-ai').addEventListener('click', () => openTamilAiModal());
     document.getElementById('btn-quick-sync').addEventListener('click', () => syncWithCloud({ manual: true }));
     document.getElementById('btn-lock-header').addEventListener('click', lockApp);
     document.getElementById('btn-install-header').addEventListener('click', openInstallModal);
