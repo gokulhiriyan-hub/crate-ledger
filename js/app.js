@@ -591,26 +591,6 @@
         </div>
       </div>
 
-      <!-- Tamil AI Business Strategy & Marketing Card -->
-      <div class="card ai-dash-card">
-        <div class="card-header" style="margin-bottom:8px;">
-          <div>
-            <h2 class="card-title">✨ AI வியாபார ஆலோசகர் (தமிழ்)</h2>
-            <p class="card-subtitle">உங்கள் விற்பனை &amp; ஸ்டாக் அடிப்படையில் உடனடி உத்திகள்</p>
-          </div>
-          <span class="badge paid">தமிழ்</span>
-        </div>
-        ${(window.CrateAI ? window.CrateAI.generateLiveInsights().slice(0, 2) : []).map((ins) => `
-          <div class="ai-insight-item ${ins.tone || ''}">
-            <div class="ai-insight-title"><span>${ins.icon}</span><span>${esc(ins.title)}</span></div>
-            <div class="ai-insight-body">${esc(ins.body)}</div>
-          </div>
-        `).join('')}
-        <button type="button" class="btn btn-primary btn-block btn-sm" style="margin-top:4px;min-height:40px;" data-action="open-tamil-ai">
-          ஆலோசனை &amp; விளம்பர ஐடியா கேளுங்கள்
-        </button>
-      </div>
-
       <!-- Partner Share Reconciliation -->
       <div class="card">
         <div class="card-header" style="margin-bottom: 4px;">
