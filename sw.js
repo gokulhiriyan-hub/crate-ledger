@@ -1,8 +1,8 @@
-const CACHE_NAME = 'crate-ledger-v1.4.0';
+const CACHE_NAME = 'crate-ledger-v1.5.0';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=1.4.0',
+  './styles.css?v=1.5.0',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -13,8 +13,9 @@ const APP_SHELL = [
   './js/qr.js?v=1.4.0',
   './js/seed-data.js?v=1.4.0',
   './js/store.js?v=1.4.0',
+  './js/ai-tamil.js?v=1.5.0',
   './js/sync.js?v=1.2.1',
-  './js/app.js?v=1.4.0'
+  './js/app.js?v=1.5.0'
 ];
 
 self.addEventListener('install', (event) => {
