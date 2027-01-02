@@ -521,7 +521,7 @@
         <div class="kpi-card" data-action="go-purchases">
           <div class="kpi-label">Purchase Cost <span>${state.purchases.length}</span></div>
           <div class="kpi-value">${Store.formatINR(m.totalPurchaseCost)}</div>
-          <div class="kpi-meta">Incl. ${Store.formatINR(m.totalTransport)} transport</div>
+          <div class="kpi-meta">${m.totalExpenses > 0 || m.totalOtherCharges > 0 ? `Incl. ${Store.formatINR(m.totalExtraCharges)} extras` : `Incl. ${Store.formatINR(m.totalTransport)} transport`}</div>
         </div>
 
         <div class="kpi-card ${m.netCashflow < 0 ? 'neg' : ''}">
@@ -983,7 +983,7 @@
             </div>
           </div>
 
-          <div class="computed-box">
+        <div class="computed-box">
             <div class="computed-row"><span>Customer</span><strong>${esc(ui.billCustomer.trim() || 'Walk-in')}</strong></div>
             <div class="computed-row"><span>Subtotal</span><strong id="bill-sub-val">${Store.formatINR(subtotal)}</strong></div>
             ${discount > 0 ? `<div class="computed-row"><span>Discount</span><strong style="color:var(--danger);">-${Store.formatINR(discount)}</strong></div>` : ''}
@@ -1655,7 +1655,7 @@
           if (raw.item.toLowerCase() !== ui.purchasesFilter.slice(5).toLowerCase()) return false;
         }
         if (search) {
-          const hay = `${raw.item} ${raw.paymentMode} ${raw.date} ${d.issues.join(' ')}`.toLowerCase();
+          const hay = `${raw.item} ${raw.paymentMode} ${raw.date} ${raw.remarks || ''} ${d.issues.join(' ')}`.toLowerCase();
           if (!hay.includes(search)) return false;
         }
         return true;
@@ -1669,8 +1669,8 @@
           <div class="strip-val num">${Store.formatINR(m.totalPurchaseCost)}</div>
         </div>
         <div class="strip-tile">
-          <div class="strip-label">Transport</div>
-          <div class="strip-val num">${Store.formatINR(m.totalTransport)}</div>
+          <div class="strip-label">Extras</div>
+          <div class="strip-val num">${Store.formatINR(m.totalExtraCharges)}</div>
         </div>
         <div class="strip-tile">
           <div class="strip-label">Flagged</div>
@@ -1681,7 +1681,7 @@
       <div class="toolbar">
         <div class="search-box">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-          <input type="search" class="search-input" id="pur-search-input" placeholder="Search item, mode, date…" value="${esc(ui.purchasesSearch)}" />
+          <input type="search" class="search-input" id="pur-search-input" placeholder="Search item, mode, remarks…" value="${esc(ui.purchasesSearch)}" />
           ${ui.purchasesSearch ? `<button type="button" class="search-clear" id="pur-search-clear" aria-label="Clear search">✕</button>` : ''}
         </div>
       </div>
@@ -1744,10 +1744,16 @@
                   </div>
                 </div>
                 <div class="p-cell">
-                  <div class="p-cell-label">Cost / KG</div>
-                  <div class="p-cell-val num">${Store.formatINR(d.costPerKg)}</div>
+                  <div class="p-cell-label">Expenses</div>
+                  <div class="p-cell-val num">${Store.formatINR(d.expenses)}</div>
+                </div>
+                <div class="p-cell">
+                  <div class="p-cell-label">Other Charges</div>
+                  <div class="p-cell-val num">${Store.formatINR(d.otherCharges)}</div>
                 </div>
               </div>
+
+              ${d.remarks ? `<div class="purchase-remark"><strong>Remarks:</strong> ${esc(d.remarks)}</div>` : ''}
 
               <div class="purchase-splits">
                 <div class="split-labels">
@@ -1773,7 +1779,8 @@
                 <div class="entry-actions">
                   ${d.isIncomplete
                     ? `<button type="button" class="btn btn-primary btn-sm" data-edit-pur="${esc(raw.id)}">Complete Entry</button>`
-                    : `<span class="badge paid" title="Payment &amp; splits completed — editing locked">🔒 Locked</span>`}
+                    : `<button type="button" class="btn btn-ghost btn-sm" data-remark-pur="${esc(raw.id)}">${d.remarks ? 'Note' : '+ Note'}</button>
+                       <span class="badge paid" title="Payment &amp; splits completed — editing locked">🔒 Locked</span>`}
                 </div>
               </div>
             </article>
@@ -1809,6 +1816,36 @@
         if (found) openPurchaseModal(found);
       });
     });
+
+    el.querySelectorAll('[data-remark-pur]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const found = state.purchases.find((p) => p.id === btn.dataset.remarkPur);
+        if (found) openPurchaseRemarkModal(found);
+      });
+    });
+  }
+
+  function openPurchaseRemarkModal(purchase) {
+    const html = `
+      <form id="pur-remark-form">
+        <p style="margin:0 0 10px;font-size:12.5px;color:var(--ink-secondary);">
+          <strong>${esc(purchase.item)}</strong> · ${Store.formatDateDisplay(purchase.date)} <span class="badge paid" style="margin-left:4px;">Amounts Locked</span>
+        </p>
+        <div class="form-group">
+          <label class="form-label" for="prm-text">Remarks / Notes</label>
+          <textarea id="prm-text" class="form-control" placeholder="e.g. Supplier name, bill ref, packing details, unloading note…">${esc(purchase.remarks || '')}</textarea>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Save Remark</button>
+      </form>
+    `;
+    openModal('Purchase Remarks', html, (body) => {
+      body.querySelector('#pur-remark-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        Store.updatePurchaseRemarks(purchase.id, body.querySelector('#prm-text').value);
+        closeModal();
+        showToast('Purchase remark saved', { type: 'success' });
+      });
+    });
   }
 
   function openPurchaseModal(existing = null) {
@@ -1831,6 +1868,9 @@
           qtyKg: '',
           paymentMode: 'Gpay',
           transportCharges: '',
+          expenses: '',
+          otherCharges: '',
+          remarks: '',
           partnerA: '',
           partnerB: ''
         };
@@ -1884,6 +1924,22 @@
           </div>
         </div>
 
+        <div class="form-grid" style="margin-bottom:12px;">
+          <div class="form-group">
+            <label class="form-label" for="pf-expenses">Expenses (₹)</label>
+            <input type="number" step="any" min="0" id="pf-expenses" class="form-control num" placeholder="0" value="${draft.expenses ? esc(draft.expenses) : ''}" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="pf-other">Other Charges (₹)</label>
+            <input type="number" step="any" min="0" id="pf-other" class="form-control num" placeholder="0" value="${draft.otherCharges ? esc(draft.otherCharges) : ''}" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="pf-remarks">Remarks / Notes</label>
+          <textarea id="pf-remarks" class="form-control" style="min-height:68px;" placeholder="e.g. Supplier name, unloading, bags, bill ref…">${esc(draft.remarks || '')}</textarea>
+        </div>
+
         <div class="computed-box">
           <div class="computed-row"><span>Landed Total Cost</span><strong id="pf-total-cost">₹0</strong></div>
           <div class="computed-row"><span>Landed Cost / KG</span><strong id="pf-cost-kg">₹0</strong></div>
@@ -1924,13 +1980,18 @@
       const amtInput = body.querySelector('#pf-amount');
       const qtyInput = body.querySelector('#pf-qty');
       const transInput = body.querySelector('#pf-transport');
+      const expInput = body.querySelector('#pf-expenses');
+      const otherInput = body.querySelector('#pf-other');
+      const remarksInput = body.querySelector('#pf-remarks');
       const paInput = body.querySelector('#pf-pa');
       const pbInput = body.querySelector('#pf-pb');
 
       function calcTotal() {
         const amt = Number(amtInput.value) || 0;
         const trans = transInput.value === '' ? 0 : (Number(transInput.value) || 0);
-        return Store.round2(amt + trans);
+        const exp = Number(expInput.value) || 0;
+        const other = Number(otherInput.value) || 0;
+        return Store.round2(amt + trans + exp + other);
       }
 
       function refresh() {
@@ -1996,7 +2057,7 @@
         refresh();
       });
 
-      [amtInput, qtyInput, transInput, paInput, pbInput].forEach((inp) => inp.addEventListener('input', refresh));
+      [amtInput, qtyInput, transInput, expInput, otherInput, paInput, pbInput].forEach((inp) => inp.addEventListener('input', refresh));
 
       const delBtn = body.querySelector('#pf-delete');
       if (delBtn) {
@@ -2017,6 +2078,9 @@
           qtyKg: qtyInput.value,
           paymentMode: selectedMode,
           transportCharges: transInput.value === '' ? null : Number(transInput.value),
+          expenses: Number(expInput.value) || 0,
+          otherCharges: Number(otherInput.value) || 0,
+          remarks: remarksInput.value.trim(),
           partnerA: paInput.value === '' ? null : Number(paInput.value),
           partnerB: pbInput.value === '' ? null : Number(pbInput.value)
         });
