@@ -2,29 +2,29 @@
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#1E6B52"/>
-      <stop offset="100%" stop-color="#0F3B2E"/>
+      <stop offset="100%" stop-color="#0D3428"/>
     </linearGradient>
     <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#F6C85F"/>
-      <stop offset="100%" stop-color="#D99B26"/>
+      <stop offset="0%" stop-color="#FDE08D"/>
+      <stop offset="55%" stop-color="#F2B842"/>
+      <stop offset="100%" stop-color="#D48B14"/>
     </linearGradient>
   </defs>
   <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <!-- Subtle ledger lines -->
-  <rect x="76" y="76" width="360" height="360" rx="64" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="6"/>
-  <!-- Stylized shipping/market crate + ledger bars -->
-  <g transform="translate(106, 118)">
-    <!-- Crate top lid -->
-    <rect x="0" y="0" width="300" height="58" rx="18" fill="url(#gold)"/>
-    <!-- Crate slats -->
-    <rect x="14" y="78" width="272" height="44" rx="12" fill="#F6F3EC"/>
-    <rect x="14" y="138" width="272" height="44" rx="12" fill="#F6F3EC" fill-opacity="0.92"/>
-    <rect x="14" y="198" width="272" height="52" rx="12" fill="#F6F3EC" fill-opacity="0.85"/>
-    <!-- Vertical crate braces -->
-    <rect x="42" y="68" width="26" height="192" rx="8" fill="#164E3D"/>
-    <rect x="232" y="68" width="26" height="192" rx="8" fill="#164E3D"/>
-    <!-- Rupee badge accent inside crate -->
-    <circle cx="150" cy="160" r="56" fill="#164E3D" stroke="url(#gold)" stroke-width="10"/>
-    <text x="150" y="182" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="68" font-weight="800" fill="#F6F3EC">&#8377;</text>
-  </g>
+  <rect x="28" y="28" width="456" height="456" rx="92" fill="none" stroke="#F6C85F" stroke-opacity="0.22" stroke-width="5"/>
+
+  <!-- Umbrella top finial -->
+  <rect x="247" y="72" width="18" height="36" rx="9" fill="url(#gold)"/>
+
+  <!-- Umbrella Canopy (scalloped classic silhouette) -->
+  <path d="M 80 278 C 84 156 160 98 256 98 C 352 98 428 156 432 278 C 414 258 386 258 368 278 C 344 252 308 252 284 278 C 272 260 240 260 228 278 C 204 252 168 252 144 278 C 126 258 98 258 80 278 Z" fill="url(#gold)"/>
+  <!-- Center ivory panel accent on canopy -->
+  <path d="M 256 98 C 212 138 188 202 184 260 C 202 252 218 260 228 278 C 240 260 272 260 284 278 C 294 260 310 252 328 260 C 324 202 300 138 256 98 Z" fill="#F6F3EC" fill-opacity="0.22"/>
+
+  <!-- Umbrella Handle -->
+  <path d="M 256 266 L 256 382 C 256 416 208 420 202 388" fill="none" stroke="#F6F3EC" stroke-width="20" stroke-linecap="round"/>
+
+  <!-- Subtle badge & bold VG letters inside canopy -->
+  <text x="256" y="232" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="112" font-weight="900" letter-spacing="-4" fill="#0F3B2E">VG</text>
+  <text x="256" y="456" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="40" font-weight="800" letter-spacing="6" fill="#F6C85F">SELLERS</text>
 </svg>
