@@ -386,7 +386,7 @@
     ctx.fillStyle = '#164E3D';
     ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(payeeName || 'Crate Ledger', W / 2, 46);
+    ctx.fillText(payeeName || 'VG Sellers', W / 2, 46);
 
     ctx.fillStyle = '#4D5B55';
     ctx.font = '600 15px system-ui, -apple-system, sans-serif';
