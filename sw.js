@@ -1,8 +1,8 @@
-const CACHE_NAME = 'vg-sellers-v1.7.3';
+const CACHE_NAME = 'vg-sellers-v1.8.0';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=1.7.1',
+  './styles.css?v=1.8.0',
   './manifest.json?v=1.7.2',
   './icons/icon-192.png?v=1.7.2',
   './icons/icon-512.png?v=1.7.2',
@@ -12,10 +12,10 @@ const APP_SHELL = [
   './js/auth.js?v=1.2.0',
   './js/qr.js?v=1.7.2',
   './js/seed-data.js?v=1.7.2',
-  './js/store.js?v=1.7.2',
+  './js/store.js?v=1.8.0',
   './js/ai-tamil.js?v=1.7.2',
-  './js/sync.js?v=1.2.1',
-  './js/app.js?v=1.7.3'
+  './js/sync.js?v=1.8.0',
+  './js/app.js?v=1.8.0'
 ];
 
 self.addEventListener('install', (event) => {
