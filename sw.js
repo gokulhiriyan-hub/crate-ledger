@@ -1,21 +1,21 @@
-const CACHE_NAME = 'crate-ledger-v1.6.1';
+const CACHE_NAME = 'vg-sellers-v1.7.0';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=1.6.0',
-  './manifest.json',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/icon-maskable-512.png',
-  './icons/icon.svg',
+  './styles.css?v=1.7.0',
+  './manifest.json?v=1.7.0',
+  './icons/icon-192.png?v=1.7.0',
+  './icons/icon-512.png?v=1.7.0',
+  './icons/icon-maskable-512.png?v=1.7.0',
+  './icons/icon.svg?v=1.7.0',
   './icons/icon-maskable.svg',
   './js/auth.js?v=1.2.0',
-  './js/qr.js?v=1.4.0',
-  './js/seed-data.js?v=1.4.0',
-  './js/store.js?v=1.4.0',
-  './js/ai-tamil.js?v=1.5.2',
+  './js/qr.js?v=1.7.0',
+  './js/seed-data.js?v=1.7.0',
+  './js/store.js?v=1.7.0',
+  './js/ai-tamil.js?v=1.7.0',
   './js/sync.js?v=1.2.1',
-  './js/app.js?v=1.6.1'
+  './js/app.js?v=1.7.0'
 ];
 
 self.addEventListener('install', (event) => {
