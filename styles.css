@@ -195,13 +195,14 @@ button {
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
 .icon-btn {
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.1);
   color: #FFFFFF;
@@ -209,6 +210,12 @@ button {
   align-items: center;
   justify-content: center;
   transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.ai-spark-btn {
+  background: linear-gradient(135deg, rgba(246, 200, 95, 0.34), rgba(217, 155, 38, 0.28));
+  border-color: rgba(246, 200, 95, 0.55);
+  color: #FFF4D2;
 }
 
 .icon-btn:active {
@@ -2197,6 +2204,85 @@ textarea.form-control {
 .receipt-qr svg {
   display: block;
   margin: 6px auto 4px;
+}
+
+/* Tamil AI Business Advisor */
+.ai-dash-card {
+  background: linear-gradient(145deg, #FFFDF5 0%, #F0F9F4 100%);
+  border: 1.5px solid #BFE0D2;
+}
+
+.ai-insight-item {
+  background: #FFFFFF;
+  border: 1px solid var(--border);
+  border-left: 3.5px solid var(--primary);
+  border-radius: 12px;
+  padding: 10px 11px;
+  margin-bottom: 8px;
+}
+
+.ai-insight-item.warn { border-left-color: var(--gold-bright); }
+.ai-insight-item.danger { border-left-color: var(--danger); }
+.ai-insight-item.good { border-left-color: var(--success); }
+
+.ai-insight-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.ai-insight-body {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.ai-answer-box {
+  background: #FAFDFB;
+  border: 1.5px solid #BFE0D2;
+  border-radius: 14px;
+  padding: 13px;
+  margin: 12px 0;
+}
+
+.ai-answer-title {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--primary);
+}
+
+.ai-answer-text {
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.62;
+  color: var(--ink);
+}
+
+.ai-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.ai-prompt-chip {
+  border: 1px solid #BFE0D2;
+  background: var(--primary-soft);
+  color: var(--primary);
+  border-radius: 999px;
+  padding: 6px 11px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ai-prompt-chip:active {
+  background: var(--primary);
+  color: #FFFFFF;
 }
 
 /* Compact mobile polish */
