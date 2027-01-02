@@ -1,14 +1,12 @@
-const CACHE_NAME = 'vg-sellers-v2.0.0';
+const CACHE_NAME = 'vg-sellers-v2.1.0';
 const APP_SHELL = [
   './',
   './index.html',
   './styles.css?v=2.0.0',
-  './manifest.json?v=1.7.2',
-  './icons/icon-192.png?v=1.7.2',
-  './icons/icon-512.png?v=1.7.2',
-  './icons/icon-maskable-512.png?v=1.7.2',
-  './icons/icon.svg?v=1.7.2',
-  './icons/icon-maskable.svg',
+  './manifest.json?v=2.1.0',
+  './icons/icon-192.png?v=2.1.0',
+  './icons/icon-512.png?v=2.1.0',
+  './icons/icon-maskable-512.png?v=2.1.0',
   './js/auth.js?v=1.2.0',
   './js/qr.js?v=1.7.2',
   './js/seed-data.js?v=1.7.2',
