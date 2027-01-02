@@ -260,7 +260,31 @@ button {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* Floating Action Button */
+/* Floating Action Buttons */
+.ai-fab {
+  position: fixed;
+  left: max(16px, calc((100vw - 520px) / 2 + 16px));
+  bottom: calc(var(--nav-h) + var(--safe-bottom) + 14px);
+  z-index: 35;
+  height: 50px;
+  padding: 0 16px 0 13px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid #F6C85F;
+  background: linear-gradient(135deg, #D97706 0%, #B45309 100%);
+  color: #FFFFFF;
+  font-weight: 800;
+  font-size: 13.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 8px 22px rgba(180, 83, 9, 0.34);
+  transition: transform 0.14s ease, opacity 0.15s ease;
+}
+
+.ai-fab:active {
+  transform: scale(0.95);
+}
+
 .fab {
   position: fixed;
   right: max(16px, calc((100vw - 520px) / 2 + 16px));
