@@ -13,18 +13,16 @@
   <rect width="512" height="512" rx="112" fill="url(#bg)"/>
   <rect x="28" y="28" width="456" height="456" rx="92" fill="none" stroke="#F6C85F" stroke-opacity="0.22" stroke-width="5"/>
 
-  <!-- Umbrella top finial -->
-  <rect x="247" y="72" width="18" height="36" rx="9" fill="url(#gold)"/>
+  <!-- Clean Umbrella top finial -->
+  <rect x="246" y="64" width="20" height="42" rx="10" fill="url(#gold)"/>
 
-  <!-- Umbrella Canopy (scalloped classic silhouette) -->
-  <path d="M 80 278 C 84 156 160 98 256 98 C 352 98 428 156 432 278 C 414 258 386 258 368 278 C 344 252 308 252 284 278 C 272 260 240 260 228 278 C 204 252 168 252 144 278 C 126 258 98 258 80 278 Z" fill="url(#gold)"/>
-  <!-- Center ivory panel accent on canopy -->
-  <path d="M 256 98 C 212 138 188 202 184 260 C 202 252 218 260 228 278 C 240 260 272 260 284 278 C 294 260 310 252 328 260 C 324 202 300 138 256 98 Z" fill="#F6F3EC" fill-opacity="0.22"/>
+  <!-- Pure Golden Umbrella Canopy -->
+  <path d="M 76 276 C 80 150 158 94 256 94 C 354 94 432 150 436 276 C 416 254 388 254 368 276 C 344 248 308 248 284 276 C 272 256 240 256 228 276 C 204 248 168 248 144 276 C 124 254 96 254 76 276 Z" fill="url(#gold)"/>
+  <path d="M 256 94 C 212 136 188 198 184 256 C 202 248 218 256 228 276 C 240 256 272 256 284 276 C 294 256 310 248 328 256 C 324 198 300 136 256 94 Z" fill="#F6F3EC" fill-opacity="0.22"/>
 
-  <!-- Umbrella Handle -->
-  <path d="M 256 266 L 256 382 C 256 416 208 420 202 388" fill="none" stroke="#F6F3EC" stroke-width="20" stroke-linecap="round"/>
+  <!-- Smooth Umbrella Handle -->
+  <path d="M 256 262 L 256 364 C 256 398 206 398 204 364" fill="none" stroke="#F6F3EC" stroke-width="20" stroke-linecap="round"/>
 
-  <!-- Subtle badge & bold VG letters inside canopy -->
-  <text x="256" y="232" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="112" font-weight="900" letter-spacing="-4" fill="#0F3B2E">VG</text>
-  <text x="256" y="456" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="40" font-weight="800" letter-spacing="6" fill="#F6C85F">SELLERS</text>
+  <!-- Bold VG replacing SELLERS below the umbrella -->
+  <text x="256" y="460" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif" font-size="78" font-weight="900" letter-spacing="8" fill="#F6C85F">VG</text>
 </svg>
