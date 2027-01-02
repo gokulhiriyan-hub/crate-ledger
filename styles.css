@@ -2194,12 +2194,13 @@ textarea.form-control {
 }
 
 .upi-qr-svg {
-  display: inline-flex;
+  display: flex;
+  width: fit-content;
   padding: 8px;
   background: #FFFFFF;
   border: 1px solid var(--border);
   border-radius: 12px;
-  margin: 8px auto;
+  margin: 8px auto 10px;
 }
 
 .upi-id-pill {
