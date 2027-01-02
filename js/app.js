@@ -1,4 +1,4 @@
-/* Crate Ledger — Main UI Controller */
+/* VG Sellers — Main UI Controller */
 (function () {
   const Auth = window.CrateAuth;
   const Store = window.CrateStore;
@@ -309,14 +309,14 @@
         const uri = Store.buildUpiUri({ amount: amt, note });
         const amtLabel = amt > 0 ? Store.formatINR(amt) : '';
         const dataUrl = QR.renderCanvasDataUrl(uri, upiName, upiId, amtLabel);
-        const fileName = `crate-ledger-upi-qr${amt > 0 ? `-${amt}` : ''}.png`;
+        const fileName = `vg-sellers-upi-qr${amt > 0 ? `-${amt}` : ''}.png`;
         try {
           if (navigator.share && navigator.canShare) {
             const res = await fetch(dataUrl);
             const blob = await res.blob();
             const file = new File([blob], fileName, { type: 'image/png' });
             if (navigator.canShare({ files: [file] })) {
-              await navigator.share({ title: 'Crate Ledger UPI QR', text: `Pay ${amtLabel || ''} to ${upiId}`, files: [file] });
+              await navigator.share({ title: 'VG Sellers UPI QR', text: `Pay ${amtLabel || ''} to ${upiId}`, files: [file] });
               return;
             }
           }
@@ -787,7 +787,7 @@
     const html = `
       <div class="receipt-box" id="printable-receipt">
         <div class="receipt-head">
-          <h3>CRATE LEDGER</h3>
+          <h3>VG SELLERS</h3>
           <p>TAX / CASH MEMO · RECEIPT</p>
         </div>
         <div class="receipt-meta"><span><strong>Bill No:</strong> ${esc(bill.billNo)}</span><span><strong>Date:</strong> ${Store.formatDateShort(bill.date)}</span></div>
@@ -2283,15 +2283,15 @@
       ${isStandalone ? `
         <div class="settings-section" style="background:var(--success-soft);border-color:var(--success-border);">
           <h3 style="color:var(--success);">✓ Already Installed</h3>
-          <p style="margin:0;color:#065F46;">Crate Ledger is running as an installed app on this device.</p>
+          <p style="margin:0;color:#065F46;">VG Sellers is running as an installed app on this device.</p>
         </div>
       ` : ''}
 
       ${ui.deferredInstallPrompt ? `
         <div class="settings-section" style="background:var(--primary-soft);border-color:#BFE0D2;">
           <h3>Instant Install Available</h3>
-          <p>Add Crate Ledger directly to your Home Screen for one-tap offline access.</p>
-          <button type="button" class="btn btn-primary btn-block" id="btn-prompt-install">Install Crate Ledger</button>
+          <p>Add VG Sellers directly to your Home Screen for one-tap offline access.</p>
+          <button type="button" class="btn btn-primary btn-block" id="btn-prompt-install">Install VG Sellers</button>
         </div>
       ` : ''}
 
@@ -2299,7 +2299,7 @@
         <h3>Share as Android App (APK or Play-style Install)</h3>
         <ol class="guide-steps">
           <li><strong>Host on HTTPS (free, 1 min):</strong> Drag-and-drop this project folder onto <strong>app.netlify.com/drop</strong> (or GitHub Pages / Cloudflare Pages) to get an HTTPS link.</li>
-          <li><strong>Option A — Instant Android App:</strong> Share that link on WhatsApp. Open it in <strong>Android Chrome → ⋮ → Install app</strong>. It installs full-screen with the Crate Ledger icon and works offline.</li>
+          <li><strong>Option A — Instant Android App:</strong> Share that link on WhatsApp. Open it in <strong>Android Chrome → ⋮ → Install app</strong>. It installs full-screen with the VG Sellers icon and works offline.</li>
           <li><strong>Option B — Downloadable .APK file:</strong> Paste your HTTPS link into <strong>pwabuilder.com</strong> → <strong>Package for Stores → Android</strong> to download a signed <code>.apk</code> file you can share directly on WhatsApp.</li>
         </ol>
       </div>
@@ -2314,14 +2314,14 @@
       </div>
     `;
 
-    openModal('Install Crate Ledger', html, (body) => {
+    openModal('Install VG Sellers', html, (body) => {
       const installBtn = body.querySelector('#btn-prompt-install');
       if (installBtn && ui.deferredInstallPrompt) {
         installBtn.addEventListener('click', async () => {
           ui.deferredInstallPrompt.prompt();
           const result = await ui.deferredInstallPrompt.userChoice;
           if (result && result.outcome === 'accepted') {
-            showToast('Installing Crate Ledger…', { type: 'success' });
+            showToast('Installing VG Sellers…', { type: 'success' });
           }
           ui.deferredInstallPrompt = null;
           closeModal();
@@ -2482,19 +2482,19 @@
       let selectedProv = cfg.provider;
 
       body.querySelector('#exp-json').addEventListener('click', () => {
-        downloadFile(`crate-ledger-backup-${Store.todayISO()}.json`, Store.exportJSON(), 'application/json');
+        downloadFile(`vg-sellers-backup-${Store.todayISO()}.json`, Store.exportJSON(), 'application/json');
         showToast('JSON backup downloaded', { type: 'success' });
       });
       body.querySelector('#exp-sales-csv').addEventListener('click', () => {
-        downloadFile(`crate-ledger-sales-${Store.todayISO()}.csv`, Store.exportSalesCSV(), 'text/csv;charset=utf-8');
+        downloadFile(`vg-sellers-sales-${Store.todayISO()}.csv`, Store.exportSalesCSV(), 'text/csv;charset=utf-8');
         showToast('Sales CSV downloaded', { type: 'success' });
       });
       body.querySelector('#exp-pur-csv').addEventListener('click', () => {
-        downloadFile(`crate-ledger-purchases-${Store.todayISO()}.csv`, Store.exportPurchasesCSV(), 'text/csv;charset=utf-8');
+        downloadFile(`vg-sellers-purchases-${Store.todayISO()}.csv`, Store.exportPurchasesCSV(), 'text/csv;charset=utf-8');
         showToast('Purchases CSV downloaded', { type: 'success' });
       });
       body.querySelector('#exp-rates-csv').addEventListener('click', () => {
-        downloadFile(`crate-ledger-rates-${Store.todayISO()}.csv`, Store.exportRatesCSV(), 'text/csv;charset=utf-8');
+        downloadFile(`vg-sellers-rates-${Store.todayISO()}.csv`, Store.exportRatesCSV(), 'text/csv;charset=utf-8');
         showToast('Rates CSV downloaded', { type: 'success' });
       });
 
