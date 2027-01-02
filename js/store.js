@@ -177,8 +177,12 @@
     const qtyKg = round2(numOrZero(purchase.qtyKg));
     const transportBlank = isBlank(purchase.transportCharges);
     const transportCharges = transportBlank ? 0 : round2(numOrZero(purchase.transportCharges));
-    const totalCost = round2(amountPaid + transportCharges);
+    const expenses = round2(numOrZero(purchase.expenses));
+    const otherCharges = round2(numOrZero(purchase.otherCharges));
+    const totalExtras = round2(transportCharges + expenses + otherCharges);
+    const totalCost = round2(amountPaid + totalExtras);
     const costPerKg = qtyKg > 0 ? round2(totalCost / qtyKg) : 0;
+    const remarks = String(purchase.remarks || '').trim();
 
     const partnerABlank = isBlank(purchase.partnerA);
     const partnerBBlank = isBlank(purchase.partnerB);
@@ -205,8 +209,12 @@
       qtyKg,
       transportBlank,
       transportCharges,
+      expenses,
+      otherCharges,
+      totalExtras,
       totalCost,
       costPerKg,
+      remarks,
       partnerABlank,
       partnerBBlank,
       partnerA,
@@ -264,6 +272,8 @@
     let totalPurchaseCost = 0;
     let totalAmountPaid = 0;
     let totalTransport = 0;
+    let totalExpenses = 0;
+    let totalOtherCharges = 0;
     let partnerATotal = 0;
     let partnerBTotal = 0;
     let incompletePurchases = 0;
@@ -275,6 +285,8 @@
       totalPurchaseCost += d.totalCost;
       totalAmountPaid += d.amountPaid;
       totalTransport += d.transportCharges;
+      totalExpenses += d.expenses;
+      totalOtherCharges += d.otherCharges;
       partnerATotal += d.partnerA;
       partnerBTotal += d.partnerB;
       if (d.isIncomplete) incompletePurchases += 1;
@@ -316,6 +328,9 @@
       totalPurchaseCost: round2(totalPurchaseCost),
       totalAmountPaid: round2(totalAmountPaid),
       totalTransport: round2(totalTransport),
+      totalExpenses: round2(totalExpenses),
+      totalOtherCharges: round2(totalOtherCharges),
+      totalExtraCharges: round2(totalTransport + totalExpenses + totalOtherCharges),
       incompletePurchases,
       netCashflow,
       collectedCashflow,
@@ -740,6 +755,9 @@
       qtyKg: round2(numOrZero(payload.qtyKg)),
       paymentMode: String(payload.paymentMode || 'Gpay').trim(),
       transportCharges: numOrNull(payload.transportCharges),
+      expenses: round2(numOrZero(payload.expenses)),
+      otherCharges: round2(numOrZero(payload.otherCharges)),
+      remarks: String(payload.remarks || '').trim(),
       partnerA: numOrNull(payload.partnerA),
       partnerB: numOrNull(payload.partnerB)
     };
@@ -748,6 +766,15 @@
     else state.purchases.push(record);
     saveState(true);
     return record;
+  }
+
+  function updatePurchaseRemarks(id, remarks) {
+    const target = state.purchases.find((p) => p.id === id);
+    if (!target) return null;
+    takeSnapshot();
+    target.remarks = String(remarks || '').trim();
+    saveState(true);
+    return target;
   }
 
   function deletePurchase(id) {
@@ -890,16 +917,18 @@
 
   function exportPurchasesCSV() {
     const [pA, pB] = state.partners;
-    const headers = ['Date of Purchase', 'Purchase Item', 'Amount Paid (INR)', 'QTY (KG)', 'Payment Mode', 'Transport Charges (INR)', 'Cost / KG (INR)', 'Total Cost (INR)', `${pA} (INR)`, `${pB} (INR)`, 'Reconciliation Status'];
+    const headers = ['Date of Purchase', 'Purchase Item', 'Amount Paid (INR)', 'QTY (KG)', 'Payment Mode', 'Transport Charges (INR)', 'Expenses (INR)', 'Other Charges (INR)', 'Cost / KG (INR)', 'Total Cost (INR)', `${pA} (INR)`, `${pB} (INR)`, 'Remarks', 'Reconciliation Status'];
     const lines = [headers.map(escapeCSV).join(',')];
     state.purchases.forEach((p) => {
       const d = computePurchaseDerived(p);
       lines.push([
         p.date, p.item, d.amountPaid, d.qtyKg, p.paymentMode || '',
         p.transportCharges === null || p.transportCharges === undefined ? '' : p.transportCharges,
+        d.expenses, d.otherCharges,
         d.costPerKg, d.totalCost,
         p.partnerA === null || p.partnerA === undefined ? '' : p.partnerA,
         p.partnerB === null || p.partnerB === undefined ? '' : p.partnerB,
+        d.remarks,
         d.isIncomplete ? `Incomplete: ${d.issues.join('; ')}` : 'Reconciled'
       ].map(escapeCSV).join(','));
     });
@@ -968,6 +997,9 @@
       const iQty = findIdx(['qty']);
       const iMode = findIdx(['payment mode', 'mode']);
       const iTrans = findIdx(['transport']);
+      const iExp = findIdx(['expense']);
+      const iOther = findIdx(['other charge', 'other']);
+      const iRem = findIdx(['remark', 'note']);
       const [pAName, pBName] = state.partners;
       const iPA = findIdx([pAName.toLowerCase(), 'vijiyan', 'vijay']);
       const iPB = findIdx([pBName.toLowerCase(), 'gokul']);
@@ -986,6 +1018,9 @@
           qtyKg: parseQtyFraction(iQty >= 0 ? r[iQty] : 0),
           paymentMode: iMode >= 0 ? (r[iMode] || 'Gpay').trim() : 'Gpay',
           transportCharges: iTrans >= 0 ? numOrNull(r[iTrans]) : null,
+          expenses: iExp >= 0 ? numOrZero(r[iExp]) : 0,
+          otherCharges: iOther >= 0 ? numOrZero(r[iOther]) : 0,
+          remarks: iRem >= 0 ? String(r[iRem] || '').trim() : '',
           partnerA: iPA >= 0 ? numOrNull(r[iPA]) : null,
           partnerB: iPB >= 0 ? numOrNull(r[iPB]) : null
         });
@@ -1128,6 +1163,7 @@
     markSalePaid,
     deleteSale,
     upsertPurchase,
+    updatePurchaseRemarks,
     deletePurchase,
     upsertRate,
     deleteRate,
