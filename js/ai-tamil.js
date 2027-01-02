@@ -1,4 +1,4 @@
-/* Crate Ledger — Tamil AI Business Strategy & Marketing Advisor
+/* VG Sellers — Tamil AI Business Strategy & Marketing Advisor
    Works 100% offline with live ledger-aware Tamil strategies,
    plus optional live Gemini API integration using a user-supplied key. */
 (function (global) {
@@ -168,9 +168,9 @@
           `4. ஒரே நேரத்தில் 1 KG கடன் இன்றி வாங்குபவர்களுக்கு ₹10 தள்ளுபடி கொடுங்கள்.`,
           '',
           `📲 *அனுப்பத் தயாரான Tamil WhatsApp மெசேஜ்:*`,
-          `வணக்கம்! உங்கள் Crate Ledger ஆர்டரின் நிலுவைத் தொகையை எளிதாக கீழ்கண்ட UPI ID மூலம் செலுத்தலாம்:\n💳 ${upiId}\nநன்றி! 🙏`
+          `வணக்கம்! உங்கள் VG Sellers ஆர்டரின் நிலுவைத் தொகையை எளிதாக கீழ்கண்ட UPI ID மூலம் செலுத்தலாம்:\n💳 ${upiId}\nநன்றி! 🙏`
         ].join('\n'),
-        waShareText: `வணக்கம்! 🙏\nஉங்கள் Crate Ledger வாங்கிய பொருட்களுக்கான நிலுவைத் தொகையை கீழ்கண்ட UPI ID மூலம் எளிதாக செலுத்தலாம்:\n💳 UPI ID: ${upiId}\nபணம் செலுத்திய பிறகு ஸ்கிரீன்ஷாட் அனுப்பவும். நன்றி!`
+        waShareText: `வணக்கம்! 🙏\nஉங்கள் VG Sellers வாங்கிய பொருட்களுக்கான நிலுவைத் தொகையை கீழ்கண்ட UPI ID மூலம் எளிதாக செலுத்தலாம்:\n💳 UPI ID: ${upiId}\nபணம் செலுத்திய பிறகு ஸ்கிரீன்ஷாட் அனுப்பவும். நன்றி!`
       };
     }
 
@@ -261,7 +261,7 @@
           `5. *QR ஸ்டிக்கர்:* ஒவ்வொரு ¼ KG & ½ KG பாக்கெட்டிலும் உங்கள் பெயர் + WhatsApp எண் + UPI ID ஒட்டுங்கள்.`,
           `6. *1 KG லாயல்டி கார்டு:* 5 முறை வாங்குபவர்களுக்கு 6வது முறை 100g இலவசம்!`
         ].filter(Boolean).join('\n'),
-        waShareText: `☕ *Crate Ledger — உங்கள் நண்பர்களுக்கு பரிந்துரைக்கவும்!*\nசுவையான டீ, வரிகி, பிஸ்கட்!\nஉங்கள் நண்பர் ஒருவர் ஆர்டர் செய்தால் *இருவருக்கும் ₹10 தள்ளுபடி* 🎁\n💳 UPI: ${upiId}`
+        waShareText: `☕ *VG Sellers — உங்கள் நண்பர்களுக்கு பரிந்துரைக்கவும்!*\nசுவையான டீ, வரிகி, பிஸ்கட்!\nஉங்கள் நண்பர் ஒருவர் ஆர்டர் செய்தால் *இருவருக்கும் ₹10 தள்ளுபடி* 🎁\n💳 UPI: ${upiId}`
       };
     }
 
@@ -290,7 +290,7 @@
     if (!key || !navigator.onLine) return null;
     const { Store, state, m, cs, upiId } = getBusinessContext();
     const sysContext = [
-      'You are a practical Tamil small-business strategy and marketing advisor for "Crate Ledger" selling Tea (101), Varikee (102), and Biscuit (103) in India (INR ₹).',
+      'You are a practical Tamil small-business strategy and marketing advisor for "VG Sellers" selling Tea (101), Varikee (102), and Biscuit (103) in India (INR ₹).',
       'Always answer in clear, friendly, practical Tamil (short bullet points, ready-to-use WhatsApp marketing copy when helpful).',
       `Live data: Total Sales ₹${m.totalSales}, Collected ₹${m.collectedSales}, Pending ₹${m.pendingReceivables} (${m.pendingCount} orders), Purchase Cost ₹${m.totalPurchaseCost}, Today Collected ₹${cs.day.collected}, Week Collected ₹${cs.week.collected}, Month Collected ₹${cs.month.collected}.`,
       `Stock: ${m.items.map((it) => `${it.item} ${it.balanceKg}kg left (rev ₹${it.salesRevenue})`).join('; ')}.`,
