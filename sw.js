@@ -1,4 +1,4 @@
-const CACHE_NAME = 'crate-ledger-v1.5.1';
+const CACHE_NAME = 'crate-ledger-v1.5.2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -13,7 +13,7 @@ const APP_SHELL = [
   './js/qr.js?v=1.4.0',
   './js/seed-data.js?v=1.4.0',
   './js/store.js?v=1.4.0',
-  './js/ai-tamil.js?v=1.5.1',
+  './js/ai-tamil.js?v=1.5.2',
   './js/sync.js?v=1.2.1',
   './js/app.js?v=1.5.0'
 ];
