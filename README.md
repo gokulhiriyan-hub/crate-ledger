@@ -1,4 +1,4 @@
-# Crate Ledger (PWA)
+# VG Sellers (PWA)
 
 A mobile-first, offline-ready Progressive Web App for tracking **sales, stock purchases, rate cards, and partner splits (Vijiyan & Gokul)**, pre-loaded with the schema and sample data from your `PRICE.xlsx` workbook (`SALES`, `Purchase`, and `PRICE` tabs).
 
