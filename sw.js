@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vg-sellers-v1.7.2';
+const CACHE_NAME = 'vg-sellers-v1.7.3';
 const APP_SHELL = [
   './',
   './index.html',
@@ -15,7 +15,7 @@ const APP_SHELL = [
   './js/store.js?v=1.7.2',
   './js/ai-tamil.js?v=1.7.2',
   './js/sync.js?v=1.2.1',
-  './js/app.js?v=1.7.2'
+  './js/app.js?v=1.7.3'
 ];
 
 self.addEventListener('install', (event) => {
