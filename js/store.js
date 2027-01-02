@@ -375,11 +375,11 @@
       });
     }
     if (!target.upiId) target.upiId = DEFAULT_UPI_ID;
-    if (!target.upiName) target.upiName = DEFAULT_UPI_NAME;
+    if (!target.upiName || target.upiName === 'Crate Ledger') target.upiName = DEFAULT_UPI_NAME;
   }
 
   const DEFAULT_UPI_ID = 'vijayan.157-2@okhdfcbank';
-  const DEFAULT_UPI_NAME = 'Crate Ledger';
+  const DEFAULT_UPI_NAME = 'VG Sellers';
 
   function getUpiConfig() {
     return {
@@ -483,7 +483,7 @@
     const { upiId } = getUpiConfig();
 
     return [
-      `📊 *Crate Ledger — ${bucket.label} Collection*`,
+      `📊 *VG Sellers — ${bucket.label} Collection*`,
       `📅 ${bucket.rangeLabel}`,
       `────────────────────`,
       `✅ Total Collected: *${formatINR(bucket.collected)}* (${bucket.paidCount} paid)`,
@@ -687,7 +687,7 @@
 
   function buildBillWhatsAppText(bill) {
     const lines = [
-      `🧾 *Crate Ledger — Bill Receipt*`,
+      `🧾 *VG Sellers — Bill Receipt*`,
       `Bill No: *${bill.billNo}*  |  Date: ${formatDateDisplay(bill.date)}`,
       `Customer: *${bill.customer}*`,
       `────────────────────`
@@ -1063,7 +1063,7 @@
 
     const total = round2(paidTotal + pendingTotal);
     const lines = [
-      `📦 *Crate Ledger — Daily Summary*`,
+      `📦 *VG Sellers — Daily Summary*`,
       `📅 ${titleDate}`,
       `────────────────────`,
       `💰 Total Sales: *${formatINR(total)}* (${targetSales.length} orders)`,
