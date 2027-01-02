@@ -1,8 +1,8 @@
-const CACHE_NAME = 'vg-sellers-v1.7.0';
+const CACHE_NAME = 'vg-sellers-v1.7.1';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=1.7.0',
+  './styles.css?v=1.7.1',
   './manifest.json?v=1.7.0',
   './icons/icon-192.png?v=1.7.0',
   './icons/icon-512.png?v=1.7.0',
