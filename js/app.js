@@ -332,6 +332,135 @@
     });
   }
 
+  function openTamilAiModal(initialPrompt = '') {
+    const AI = window.CrateAI;
+    if (!AI) return;
+    const insights = AI.generateLiveInsights();
+    const hasKey = Boolean(AI.getApiKey());
+    const quickPrompts = [
+      ['விற்பனை அதிகரிக்க', 'விற்பனையை அதிகரிக்க சிறந்த மார்க்கெட்டிங் உத்திகள் கொடுங்கள்'],
+      ['நிலுவை வசூல்', 'நிலுவைத் தொகை வசூல் திட்டம் & WhatsApp நினைவூட்டல் மெசேஜ்'],
+      ['WhatsApp விளம்பரம்', 'டீ, வரிகி, பிஸ்கட் WhatsApp விளம்பர மெசேஜ் எழுதுங்கள்'],
+      ['காம்போ ஆஃபர்', 'டீ, வரிகி, பிஸ்கட் காம்போ ஆஃபர் ஐடியாக்கள் கொடுங்கள்'],
+      ['ஸ்டாக் தள்ளிவிட', 'அதிகம் உள்ள வரிகி ஸ்டாக்கை வேகமாக விற்க வழிகள்'],
+      ['புதிய வாடிக்கையாளர்', 'புதிய வாடிக்கையாளர்களை ஈர்க்க மார்க்கெட்டிங் ஐடியாக்கள்']
+    ];
+
+    const html = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
+        <span class="badge ${hasKey ? 'paid' : 'neutral'}">${hasKey ? '✨ Gemini Live AI + Offline' : '⚡ Offline Tamil AI Ready'}</span>
+        <span style="font-size:11.5px;color:var(--ink-muted);">Live ledger data connected</span>
+      </div>
+
+      <form id="ai-ask-form" class="pos-code-bar" style="margin-bottom:9px;">
+        <input type="text" id="ai-prompt-input" class="form-control" style="flex:1;" placeholder="தமிழ் / Tanglish-இல் கேள்வி கேளுங்கள்…" value="${esc(initialPrompt)}" />
+        <button type="submit" class="btn btn-primary" id="ai-ask-btn">கேள்</button>
+      </form>
+
+      <div class="ai-chip-grid">
+        ${quickPrompts.map(([label, prompt]) => `
+          <button type="button" class="ai-prompt-chip" data-ai-prompt="${esc(prompt)}">${esc(label)}</button>
+        `).join('')}
+      </div>
+
+      <div id="ai-answer-slot"></div>
+
+      <div class="section-heading" style="margin-top:14px;">
+        <h3>உங்கள் கணக்கின் முக்கிய ஆலோசனைகள்</h3>
+      </div>
+      <div>
+        ${insights.map((ins) => `
+          <div class="ai-insight-item ${ins.tone || ''}">
+            <div class="ai-insight-title"><span>${ins.icon}</span><span>${esc(ins.title)}</span></div>
+            <div class="ai-insight-body">${esc(ins.body)}</div>
+          </div>
+        `).join('')}
+      </div>
+
+      <details class="settings-section" style="margin:12px 0 0;">
+        <summary style="font-size:12.5px;font-weight:700;color:var(--primary);cursor:pointer;">Optional: Connect Live Gemini API Key</summary>
+        <p style="margin:6px 0 8px;">By default, instant Tamil AI works <strong>100% offline</strong>. For open-ended generative Tamil answers, paste your own Gemini API key (saved only on this device).</p>
+        <div class="form-group" style="margin-bottom:8px;">
+          <input type="password" id="ai-gemini-key" class="form-control" placeholder="AIza..." value="${esc(AI.getApiKey())}" />
+        </div>
+        <div class="btn-grid">
+          <button type="button" class="btn btn-primary btn-sm" id="ai-save-key">Save Key</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="ai-clear-key">Use Offline Only</button>
+        </div>
+      </details>
+    `;
+
+    openModal('AI வியாபார & மார்க்கெட்டிங் (தமிழ்)', html, (body) => {
+      const slot = body.querySelector('#ai-answer-slot');
+      const input = body.querySelector('#ai-prompt-input');
+      const askBtn = body.querySelector('#ai-ask-btn');
+
+      async function runPrompt(text) {
+        const clean = String(text || '').trim() || 'என் வியாபார வளர்ச்சிக்கு முழுமையான ஆலோசனை';
+        input.value = clean;
+        askBtn.disabled = true;
+        askBtn.textContent = '…';
+        slot.innerHTML = `<div class="ai-answer-box"><div class="ai-answer-text">யோசித்துக்கொண்டிருக்கிறேன்…</div></div>`;
+        try {
+          const ans = await AI.ask(clean);
+          slot.innerHTML = `
+            <div class="ai-answer-box">
+              <h4 class="ai-answer-title">${esc(ans.title || 'AI ஆலோசனை')}</h4>
+              ${ans.note ? `<p style="margin:0 0 6px;font-size:11.5px;color:#9A5B00;">${esc(ans.note)}</p>` : ''}
+              <div class="ai-answer-text">${esc(ans.text)}</div>
+              <div class="form-actions" style="margin-top:10px;">
+                <button type="button" class="btn btn-secondary btn-sm" id="ai-copy-ans" style="flex:1;">Copy Tamil</button>
+                <button type="button" class="btn btn-whatsapp btn-sm" id="ai-share-ans" style="flex:1.2;">WhatsApp Share</button>
+              </div>
+            </div>
+          `;
+          slot.querySelector('#ai-copy-ans').addEventListener('click', async () => {
+            try {
+              await navigator.clipboard.writeText(ans.waShareText || ans.text);
+            } catch (e) {
+              const ta = document.createElement('textarea');
+              ta.value = ans.waShareText || ans.text;
+              ta.style.position = 'fixed';
+              ta.style.opacity = '0';
+              document.body.appendChild(ta);
+              ta.select();
+              document.execCommand('copy');
+              ta.remove();
+            }
+            showToast('Tamil message copied!', { type: 'success' });
+          });
+          slot.querySelector('#ai-share-ans').addEventListener('click', () => {
+            window.open(`https://wa.me/?text=${encodeURIComponent(ans.waShareText || ans.text)}`, '_blank', 'noopener,noreferrer');
+          });
+        } finally {
+          askBtn.disabled = false;
+          askBtn.textContent = 'கேள்';
+        }
+      }
+
+      body.querySelector('#ai-ask-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        runPrompt(input.value);
+      });
+
+      body.querySelectorAll('[data-ai-prompt]').forEach((chip) => {
+        chip.addEventListener('click', () => runPrompt(chip.dataset.aiPrompt));
+      });
+
+      body.querySelector('#ai-save-key').addEventListener('click', () => {
+        AI.setApiKey(body.querySelector('#ai-gemini-key').value);
+        showToast('Gemini API Key saved on this device', { type: 'success' });
+      });
+      body.querySelector('#ai-clear-key').addEventListener('click', () => {
+        AI.setApiKey('');
+        body.querySelector('#ai-gemini-key').value = '';
+        showToast('Switched to Offline Tamil AI');
+      });
+
+      if (initialPrompt) runPrompt(initialPrompt);
+    });
+  }
+
   function renderDashboard() {
     const el = document.getElementById('view-dashboard');
     const state = Store.getState();
@@ -460,6 +589,26 @@
               : `<span class="badge neutral">No payments recorded in this period</span>`}
           </div>
         </div>
+      </div>
+
+      <!-- Tamil AI Business Strategy & Marketing Card -->
+      <div class="card ai-dash-card">
+        <div class="card-header" style="margin-bottom:8px;">
+          <div>
+            <h2 class="card-title">✨ AI வியாபார ஆலோசகர் (தமிழ்)</h2>
+            <p class="card-subtitle">உங்கள் விற்பனை &amp; ஸ்டாக் அடிப்படையில் உடனடி உத்திகள்</p>
+          </div>
+          <span class="badge paid">தமிழ்</span>
+        </div>
+        ${(window.CrateAI ? window.CrateAI.generateLiveInsights().slice(0, 2) : []).map((ins) => `
+          <div class="ai-insight-item ${ins.tone || ''}">
+            <div class="ai-insight-title"><span>${ins.icon}</span><span>${esc(ins.title)}</span></div>
+            <div class="ai-insight-body">${esc(ins.body)}</div>
+          </div>
+        `).join('')}
+        <button type="button" class="btn btn-primary btn-block btn-sm" style="margin-top:4px;min-height:40px;" data-action="open-tamil-ai">
+          ஆலோசனை &amp; விளம்பர ஐடியா கேளுங்கள்
+        </button>
       </div>
 
       <!-- Partner Share Reconciliation -->
@@ -594,6 +743,7 @@
         if (act === 'quick-add-sale') openSaleModal();
         if (act === 'quick-add-purchase') openPurchaseModal();
         if (act === 'open-upi-qr') openUpiQrModal();
+        if (act === 'open-tamil-ai') openTamilAiModal();
         if (act === 'open-whatsapp') openWhatsAppModal();
         if (act === 'share-collection-wa') {
           const text = Store.buildCollectionWhatsAppText(ui.collectPeriod);
@@ -2662,6 +2812,7 @@
       const st = Sync.getStatus().status;
       if (st === 'error' || st === 'needs-setup') openSettingsModal();
     });
+    document.getElementById('btn-ai-header').addEventListener('click', () => openTamilAiModal());
     document.getElementById('btn-quick-sync').addEventListener('click', () => syncWithCloud({ manual: true }));
     document.getElementById('btn-lock-header').addEventListener('click', lockApp);
     document.getElementById('btn-install-header').addEventListener('click', openInstallModal);
